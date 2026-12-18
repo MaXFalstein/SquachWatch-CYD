@@ -1,4 +1,4 @@
-#if defined(TAB5) && !defined(CROWPANEL_P4)
+#if defined(TAB5) && !defined(CROWPANEL_P4) && !defined(SIGNATURE27_P4_POD)
 #include "tab5_panel.h"
 #include "tab5_board.h"
 #include <Arduino.h>
@@ -112,5 +112,78 @@ bool read(int16_t& x, int16_t& y) {
     return true;
 }
 
+}  // namespace Tab5Touch
+#elif defined(SIGNATURE27_P4_POD)
+// Same framebuffer the Tab5 blit writes, without M5GFX's Tab5 panel probe.
+// The CrossLink-NX timings are checked and logged; the DSI host is not
+// programmed. See docs/SIGNATURE27_P4_POD.md.
+#include "tab5_panel.h"
+#include "tab5_board.h"
+#include "signature27_dsi.h"
+#include <Arduino.h>
+#include <M5GFX.h>
+#include <esp_heap_caps.h>
+#include <esp_cache.h>
+#include <esp_chip_info.h>
+#include <stdio.h>
+#include <string.h>
+
+namespace {
+M5GFX      s_gfx;
+bool       s_up = false;
+uint16_t*  s_fb = nullptr;
+uint32_t   s_lineBytes = 0;
+bool       s_flip = false;
+const char* s_panel = "LIFCL-40";
+const char* s_touch = "NONE";
+char       s_rev[8] = "?";
+}
+
+namespace Tab5Panel {
+
+bool begin() {
+    if (s_up) return true;
+    s_lineBytes = ((uint32_t)TAB5_NATIVE_W * 2u + 3u) & ~3u;
+    const size_t bytes = (size_t)s_lineBytes * (size_t)TAB5_NATIVE_H;
+    s_fb = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_fb) {
+        Serial.println("[sig27] no PSRAM framebuffer");
+        return false;
+    }
+    memset(s_fb, 0, bytes);
+    esp_chip_info_t ci;
+    esp_chip_info(&ci);
+    snprintf(s_rev, sizeof s_rev, "v%u.%u", (unsigned)(ci.revision / 100), (unsigned)(ci.revision % 100));
+    char line[200];
+    Sig27Dsi::describe(line, sizeof line, Sig27Dsi::defaults());
+    Serial.printf("[sig27] %s, chip %s, framebuffer %p (%u B/line)\n", line, s_rev, s_fb, (unsigned)s_lineBytes);
+    Serial.println("[sig27] CrossLink-NX scanout is not programmed");
+    s_up = true;
+    return true;
+}
+
+bool      up()          { return s_up; }
+M5GFX&    gfx()         { return s_gfx; }
+bool      hasTouch()    { return false; }
+uint16_t* frameBuffer() { return s_fb; }
+uint32_t  lineBytes()   { return s_lineBytes; }
+
+void sync(const void* p, uint32_t bytes) {
+    if (!p || !bytes) return;
+    esp_cache_msync((void*)p, bytes,
+                    ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+}
+
+void backlight(uint8_t) {}
+void setFlip(bool on) { s_flip = on; }
+bool flipped() { return s_flip; }
+const char* panelName() { return s_panel; }
+const char* touchName() { return s_touch; }
+const char* chipRev()   { return s_rev; }
+
+}  // namespace Tab5Panel
+
+namespace Tab5Touch {
+bool read(int16_t&, int16_t&) { return false; }
 }  // namespace Tab5Touch
 #endif  // TAB5

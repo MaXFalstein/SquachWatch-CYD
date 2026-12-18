@@ -105,6 +105,9 @@ Tab5, experimental, and its C6 radio needs our firmware first; see
 builds. `esp32-c5-5ghz` is `nm-cyd-c5` plus the 5 GHz companion module and
 the 802.15.4 parser; it is not on the flasher. See
 [ESP32-C5 5 GHz and 802.15.4](ESP32_C5_5GHZ_802154.md).
+`signature27-p4-pod` is a compile-only bring-up of MaX's
+Signature 27 rear pod (ESP32-P4, Lattice CrossLink-NX DSI bridge,
+MSPM0L1306 fuel-gauge telemetry); see [SIGNATURE27_P4_POD](SIGNATURE27_P4_POD.md).
 
 The DIYmalls JC2432W328C does not need its own environment: `cyd` and
 `cyd-fast` probe for its capacitive I²C touch controller at startup and fall
