@@ -102,7 +102,9 @@ mirrored text and washed-out colours on `rlphantom-r`; `*-crowd`, `*-flood`,
 capacitive build) has never run on a real board. `tab5` is the M5Stack
 Tab5, experimental, and its C6 radio needs our firmware first; see
 [TAB5](TAB5.md). `tab5-paneltest` and `tab5-radiotest` are its bench
-builds.
+builds. `signature27-p4-pod` is a compile-only bring-up of MaX's
+Signature 27 rear pod (ESP32-P4, Lattice CrossLink-NX DSI bridge,
+MSPM0L1306 fuel-gauge telemetry); see [SIGNATURE27_P4_POD](SIGNATURE27_P4_POD.md).
 
 The DIYmalls JC2432W328C does not need its own environment: `cyd` and
 `cyd-fast` probe for its capacitive I²C touch controller at startup and fall

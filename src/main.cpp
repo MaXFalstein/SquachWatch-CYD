@@ -39,6 +39,9 @@
 #include "tab5_panel.h"
 #include "tab5_blit.h"
 #include "tab5_radio.h"
+#if defined(SIGNATURE27_P4_POD)
+#include "signature27_port.h"
+#endif
 #define SQW_PUSH_ROWS() Tab5Blit::lastRows()
 #else
 #define SQW_PUSH_ROWS() FramePush::lastRows()
@@ -7728,6 +7731,8 @@ void setup() {
 #if defined(CROWPANEL_P4)
     Serial.println(usingCapTouch ? "CrowPanel P4 -- GT911 touch."
                                  : "CrowPanel P4 -- no touch controller; no touch.");
+#elif defined(SIGNATURE27_P4_POD)
+    Serial.println("Signature 27 -- CrossLink-NX DSI stub, knob is the TMAG5273.");
 #else
     Serial.println(usingCapTouch ? "Tab5 -- ST7123 touch through M5GFX."
                                  : "Tab5 -- no touch controller; no touch.");
@@ -7735,6 +7740,11 @@ void setup() {
     // Spelled out, because a brownout here looked like a lock-up on the
     // console until the reset reason was read (2026-10-19).
     Serial.printf("[power] boot: %s (esp_reset_reason %d)\n", resetReasonName(), (int)esp_reset_reason());
+#if defined(SIGNATURE27_P4_POD)
+    Sig27::begin();
+    uiClearSetBatterySource(Sig27::batteryState);
+    { char b[32]; boardBatteryLine(b, sizeof b); Serial.printf("[batt] %s (MSPM0L1306)\n", b); }
+#endif
 #elif defined(CYD32C) || defined(CYD35C)
     // The GT911, on the CYD's capacitive I2C pins. Raw panel pixels in the
     // panel's own portrait frame, so the five-target calibration maps them
@@ -9758,6 +9768,9 @@ void loop() {
     // Cheap and unconditional: available() is a register read, and this
     // is the only way in for the one serial command the firmware takes.
     Clock::pollSerial();
+#if defined(SIGNATURE27_P4_POD)
+    Sig27::tick(millis());
+#endif
     runtimeTick(millis());
     Encounters::runTick(millis());      // running time towards the next free roll
     if (state != AppState::SIGNAL) Pet::cameoFree();   // the show's spokespet layer, 4 KB, only while the show is up

@@ -142,6 +142,8 @@
     { "env": "waveshare-c5-28",   "chip": "esp32c5", "tool": "pioarduino",  "flash": "16MB", "status": "compile",
       "files": ["include/waveshare_c5_28_user_setup.h", "*/waveshare_c5_board.*", "boards/waveshare-c5-28.json"] },
     { "env": "ws-c5-35",          "chip": "esp32c5", "tool": "pioarduino",  "flash": "16MB", "status": "compile",
-      "files": ["include/wsc5_user_setup.h", "*/ws_c5_*", "boards/ws-c5-35.json"] }
+      "files": ["include/wsc5_user_setup.h", "*/ws_c5_*", "boards/ws-c5-35.json"] },
+    { "env": "signature27-p4-pod", "chip": "esp32p4", "tool": "pioarduino", "flash": "16MB", "status": "compile",
+      "files": ["*/signature27_*", "*/supervisor_mspm0.*", "*/host_handoff.*", "*/pod_log.*", "*/tmag5273_knob.*", "include/sig27_crc.h", "docs/SIGNATURE27_P4_POD.md"] }
   ]
 }

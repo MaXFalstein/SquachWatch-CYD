@@ -13,7 +13,11 @@
 // reference BSP's, the memory numbers were read off the board (2026-10-19).
 #pragma once
 
-#if defined(CROWPANEL_P4)
+#if defined(SIGNATURE27_P4_POD)
+#define TAB5_NAME   "Sig27"
+#define TAB5_DOCS   "docs/SIGNATURE27_P4_POD.md"
+#define TAB5_C6_TAG "P4 C6"
+#elif defined(CROWPANEL_P4)
 #define TAB5_NAME   "CrowPanel"
 #define TAB5_DOCS   "docs/CROWPANEL-P4.md"
 #define TAB5_C6_TAG "P4 C6"
