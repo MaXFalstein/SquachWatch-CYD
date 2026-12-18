@@ -9,9 +9,13 @@
 // satellites used and the height; RMC for the date, which GGA does not carry;
 // GSV for what is in view. Talker IDs (GP, GN, GL, GA, GB, BD, GQ) are all
 // accepted -- the M10 reports its combined solution as GN.
+//
+// -DGNSS_DUAL_BAND_L1_L5=1 (gnss_l1l5.h) also reads NMEA 4.11 GSV signal IDs
+// and UBX-NAV-PVT / NAV-SIG. With the flag off those calls do nothing.
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include "gnss_l1l5.h"
 
 namespace Gnss {
 
@@ -63,6 +67,14 @@ bool fresh(uint32_t nowMs);
 const char* status(uint32_t nowMs, char* buf, size_t n);
 
 void reset();
+
+#if defined(GNSS_DUAL_BAND_L1_L5)
+// A NAV-PVT fix, applied the same way a GGA is: it clears a bench fix and a
+// phone position. `haveEpoch` is set only when the PVT's date and time flags
+// are both valid; otherwise the RMC epoch already stored is left as it is.
+void applyUbxFix(int32_t lat7, int32_t lon7, int16_t altM, uint8_t accM,
+                 uint8_t used, uint32_t epoch, bool haveEpoch, uint32_t nowMs);
+#endif
 
 // Days-from-civil: a UTC calendar date and time to Unix seconds. Exposed for
 // the tests; nothing about it is GNSS-specific.

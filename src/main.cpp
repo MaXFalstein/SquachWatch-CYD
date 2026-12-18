@@ -174,6 +174,9 @@ static bool s_senseNoBleBoot = false;   // this boot skipped Bluetooth for it
 #include "ui_diagnostics.h"   // CrashReport, used by the breadcrumb below
 #include "blackbox.h"
 #include "gnss.h"
+#if defined(HALOW_MM8108)
+#include "halow_mm8108.h"
+#endif
 #if defined(CYD_GPS)
 #include "ws_c5_gps.h"   // the 3.5"'s LC76G on I2C (CYD_GPS_I2C); empty elsewhere
 #include "sd_row.h"
@@ -7139,6 +7142,9 @@ void setup() {
     MeowKit::firstInstallClean();
 #endif
     printBootBanner();
+#if defined(HALOW_MM8108)
+    Halow::bringUp();
+#endif
 #if defined(TWATCH_S3)
     twatchPowerUp();
     uiClearSetBatterySource(twatchBatteryState);
@@ -8483,6 +8489,43 @@ static const char* s_lastScreenName = nullptr;
 static uint32_t    s_lastScreenUs   = 0;
 static uint32_t    s_lastScreenAt   = 0;     // transitionStart of the screen being timed
 
+#if defined(TWATCH_S3) || defined(CYD_GPS)
+#if defined(GNSS_DUAL_BAND_L1_L5)
+// Sent once the baud has proved itself (a good sentence), and again after the
+// port is reopened: a resting module loses a RAM-only CFG-VALSET.
+static bool s_l1l5Need = true;
+static void gnssL1L5Arm() { s_l1l5Need = true; }
+static void gnssL1L5Write(Stream& port) {
+    if (!s_l1l5Need || Gnss::good() == 0) return;
+    s_l1l5Need = false;
+#if defined(CYD_GPS_I2C)
+    (void)port;
+    Serial.println("[gps] L1+L5 profile not written: this I2C GPS is not a u-blox or LC29H port");
+#else
+    uint8_t buf[384];
+    GnssL1L5::Profile profile = GnssL1L5::Profile::UbloxM10L5;
+    if (GNSS_L1L5_PROFILE == 0) profile = GnssL1L5::Profile::UbloxF9;
+    else if (GNSS_L1L5_PROFILE == 2) profile = GnssL1L5::Profile::UbloxZedx20p;
+    else if (GNSS_L1L5_PROFILE == 3) profile = GnssL1L5::Profile::QuectelLc29h;
+    const size_t n = GnssL1L5::config(profile, GnssL1L5::Bus::Uart, buf, sizeof buf);
+    if (n) port.write(buf, n);
+    Serial.printf("[gps] L1+L5 %s, %u bytes\n", GnssL1L5::profileName(profile), (unsigned)n);
+#endif
+}
+static void gnssL1L5Report() {
+    char band[48];
+    GnssL1L5::format(band, sizeof band);
+    const GnssL1L5::Signals& g = GnssL1L5::signals();
+    Serial.printf("[gps] band: %s; hAcc %lu mm; iono %s\n",
+                  band, (unsigned long)g.hAccMm, g.dualFreqIono ? "dual" : "single");
+}
+#else
+static void gnssL1L5Arm() {}
+static void gnssL1L5Write(Stream&) {}
+static void gnssL1L5Report() {}
+#endif
+#endif
+
 #if defined(TWATCH_S3)
 // ---- GPS and wardriving (the T-Watch S3 Plus) --------------------------------
 // The S3 Plus carries a u-blox MIA-M10Q (an LS550G on some batches). Its
@@ -8535,6 +8578,7 @@ static void gpsOpen(uint32_t baud) {
     Serial1.begin(baud, SERIAL_8N1, 41, 42);   // our RX 41, TX 42
     s_gpsTryAt = millis();
     s_gpsGoodAt = Gnss::good();
+    gnssL1L5Arm();
 }
 
 static void gpsStart(bool summaries) {
@@ -8655,9 +8699,9 @@ void twatchGpsBadge(TFT_eSPI& t) {
     char txt[40];
     if (s_gpsResting)                  snprintf(txt, sizeof txt, "GPS RESTING");
     else if (!s_gpsFound)              snprintf(txt, sizeof txt, "GPS STARTING");
-    else if (fix && Wardrive::enabled()) snprintf(txt, sizeof txt, "GPS FIX %u  %lu ROWS", f.used, (unsigned long)Wardrive::count());
-    else if (fix)                      snprintf(txt, sizeof txt, "GPS FIX  %u SATS", f.used);
-    else                               snprintf(txt, sizeof txt, "GPS %u HEARD  %u USED", k.heard, f.used);
+    else if (fix && Wardrive::enabled()) snprintf(txt, sizeof txt, "GPS FIX %u  %lu ROWS%s", f.used, (unsigned long)Wardrive::count(), GnssL1L5::bandTag());
+    else if (fix)                      snprintf(txt, sizeof txt, "GPS FIX  %u SATS%s", f.used, GnssL1L5::bandTag());
+    else                               snprintf(txt, sizeof txt, "GPS %u HEARD  %u USED%s", k.heard, f.used, GnssL1L5::bandTag());
     t.setTextSize(Theme::uiTextSize(t, 1));
     const int w = t.textWidth(txt) + 10, h = t.fontHeight() + 6;
     const int x = (t.width() - w) / 2, y = 4;
@@ -8729,6 +8773,7 @@ static void gpsTick() {
                                            (unsigned long)(s_gpsFirstFixMs / 1000), Gnss::faked() ? " (fake)" : "",
                                            Gnss::fresh(millis()) ? "fixed" : "lost", (long)f.lat7, (long)f.lon7);
         else Serial.println("never had a fix");
+        gnssL1L5Report();
         Serial.printf("[wardrive] %s; %lu rows kept of %lu; this boot %lu written, %lu skipped as repeats, %lu dropped\n",
                       Wardrive::enabled() ? "ON" : "off", (unsigned long)Wardrive::count(), (unsigned long)Wardrive::capacity(),
                       (unsigned long)Wardrive::written(), (unsigned long)Wardrive::skipped(), (unsigned long)Wardrive::dropped());
@@ -8767,6 +8812,7 @@ static void gpsTick() {
         Serial.println("[gps] awake again: looking for the sky");
     }
     while (Serial1.available()) Gnss::feed((char)Serial1.read(), millis());
+    gnssL1L5Write(Serial1);
     const uint32_t now = millis();
     if (Gnss::fresh(now) && !Gnss::faked()) { s_gpsLastFixAt = now; s_gpsRetried = false; }
     if (s_gpsFound && !Gnss::fresh(now)) {
@@ -8823,8 +8869,8 @@ static void gpsTick() {
     Wardrive::tick(now);
     if (s_gpsSummaries && s_gpsFound && now - s_gpsSumAt > 5000) {
         s_gpsSumAt = now;
-        Serial.printf("[gps] %s; %u used; in view %u, heard %u\n",
-                      Gnss::fresh(now) ? "FIX" : "no fix yet", f.used, k.view, k.heard);
+        Serial.printf("[gps] %s; %u used; in view %u, heard %u%s\n",
+                      Gnss::fresh(now) ? "FIX" : "no fix yet", f.used, k.view, k.heard, GnssL1L5::bandTag());
     }
 }
 
@@ -8919,6 +8965,7 @@ static void cydGpsStart() {
     CYD_GPS_SERIAL.begin(s_cydGpsBaud, SERIAL_8N1, s_cydGpsPin, -1);
 #endif
     s_cydGpsBaudAt = millis();
+    gnssL1L5Arm();
 #if defined(WD_FLASH)
     Wardrive::begin();     // the log in the top of the flash: scanned once, here
 #else
@@ -8938,6 +8985,7 @@ static void cydGpsBaudTick(uint32_t now) {
     s_cydGpsBaudAt = now;
     CYD_GPS_SERIAL.end();
     CYD_GPS_SERIAL.begin(s_cydGpsBaud, SERIAL_8N1, s_cydGpsPin, -1);
+    gnssL1L5Arm();
     Serial.printf("[gps] nothing heard: trying GPIO%d at %lu baud\n", (int)s_cydGpsPin, (unsigned long)s_cydGpsBaud);
 #else
     if (Gnss::good() + Gnss::bad() || now - s_cydGpsBaudAt < 20000) return;
@@ -8949,6 +8997,7 @@ static void cydGpsBaudTick(uint32_t now) {
 #endif
     s_cydGpsBaudAt = now;
     CYD_GPS_SERIAL.updateBaudRate(s_cydGpsBaud);
+    gnssL1L5Arm();
     Serial.printf("[gps] nothing heard: trying %lu baud\n", (unsigned long)s_cydGpsBaud);
 #endif
 }
@@ -9141,6 +9190,7 @@ static void cydGpsTick(uint32_t now) {
         } else {
             Serial.println("no position");
         }
+        gnssL1L5Report();
 #if defined(WD_FLASH)
         Serial.printf("[wardrive] %s; %lu rows kept of %lu in flash; this boot %lu written, %lu skipped as repeats, %lu dropped\n",
                       cydWardriveStateName(Wardrive::sdState(now)),
@@ -9213,6 +9263,11 @@ static void cydGpsTick(uint32_t now) {
         s_cydGpsRaw[s_cydGpsRawAt++ % sizeof s_cydGpsRaw] = c;
         Gnss::feed(c, now);
     }
+#endif
+#if defined(CYD_GPS_I2C)
+    gnssL1L5Write(Serial);   // the helper notices I2C and does not write the port
+#else
+    gnssL1L5Write(CYD_GPS_SERIAL);
 #endif
     cydGpsBaudTick(now);
 #if defined(WD_FLASH)
@@ -14238,6 +14293,13 @@ void loop() {
                 info.accM = f.accM; info.lat7 = f.lat7; info.lon7 = f.lon7;
                 info.fixAgeMs = f.atMs ? nowMs - f.atMs : UINT32_MAX;
                 info.fresh = Gnss::fresh(nowMs); info.faked = Gnss::faked();
+#if defined(GNSS_DUAL_BAND_L1_L5)
+                {
+                    const GnssL1L5::Signals& g = GnssL1L5::signals();
+                    info.gnssHave = g.bands || g.ubxFix || g.nmeaQuality;
+                    if (info.gnssHave) GnssL1L5::format(info.gnssBand, sizeof info.gnssBand);
+                }
+#endif
                 info.wdOn = Wardrive::enabled();
                 info.wdState = (uint8_t)Wardrive::sdState(nowMs);
                 info.wdWritten = Wardrive::written(); info.wdSkipped = Wardrive::skipped();
@@ -14250,6 +14312,13 @@ void loop() {
 #else
                 info.wdDropped = Wardrive::dropped(); info.wdFile = Wardrive::sdFileName();
 #endif
+            }
+#endif
+#if defined(GNSS_DUAL_BAND_L1_L5) && !defined(CYD_GPS)
+            {
+                const GnssL1L5::Signals& g = GnssL1L5::signals();
+                info.gnssHave = g.bands || g.ubxFix || g.nmeaQuality;
+                if (info.gnssHave) GnssL1L5::format(info.gnssBand, sizeof info.gnssBand);
             }
 #endif
             info.resetReason = resetReasonName();
