@@ -1,14 +1,19 @@
-// SquachWatch-CYD — the M5Stack Tab5's radio: an ESP32-C6 over SDIO.
+// SquachWatch-CYD — the M5Stack Tab5's radio: a coprocessor over ESP-Hosted.
 //
 // The ESP32-P4 has no radio of its own. The Tab5's ESP32-C6 runs Espressif's
 // ESP-Hosted slave with our sniff extension on top (tools/tab5-c6/
 // squach_sniff.c), and the P4 talks to it over SDIO through the ESP-Hosted
-// host library the Arduino core bundles. Stock ESP-Hosted carries WiFi
-// connections, not promiscuous mode, so the sniffer is our own protocol on
-// ESP-Hosted's custom-message channel: the host switches sniffing on, hands
-// the C6 the channel list and dwell, and the C6 forwards every management
-// frame the detector reads (beacon, probe request, deauth, disassoc) whole,
-// and data frames as their 24-byte header, one per source per two seconds.
+// host library the Arduino core bundles. -DCOMPANION_ESP32_S31=1 (env
+// tab5-s31) builds the same module against an ESP32-S31 coprocessor: same
+// sniff protocol, SPI instead of SDIO, because the S31 has no SDIO slave.
+// include/radio_companion.h and docs/ESP32_S31_COMPANION.md.
+//
+// Stock ESP-Hosted carries WiFi connections, not promiscuous mode, so the
+// sniffer is our own protocol on ESP-Hosted's custom-message channel: the
+// host switches sniffing on, hands the coprocessor the channel list and
+// dwell, and it forwards every management frame the detector reads (beacon,
+// probe request, deauth, disassoc) whole, and data frames as their 24-byte
+// header, one per source per two seconds.
 //
 // This module owns the link: power to the C6 (a bit on the second PI4IOE
 // expander, which M5GFX programs at panel init and this leaves on), the SDIO
@@ -22,6 +27,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include "radio_companion.h"
 
 namespace Tab5Radio {
 
@@ -59,9 +65,40 @@ struct Stats {
 // on a link that is up returns true at once.
 bool begin();
 bool up();
-// The C6's Bluetooth controller, after begin(). False when the link is down
-// or the slave refused; the console says which. Call before NimBLE starts.
+// The coprocessor's Bluetooth LE controller, after begin(). False when the
+// link is down or the slave refused; the console says which. Call before
+// NimBLE starts. On an S31 this is still the LE enable; BLE 5.4 features
+// beyond that are ble54Hook(), which stays a shim until the host stack
+// speaks them.
 bool bleBegin();
+// Bluetooth Classic (BR/EDR). False on the C6 (the silicon has none) and
+// false on the S31 build today: the silicon has it, and this host is NimBLE
+// on ESP-Hosted 2.12.13, which has no dual-mode enable. The console says
+// which. Does not affect bleBegin().
+bool btClassicBegin();
+
+// What this firmware was compiled to know about (radio_companion.h).
+uint16_t buildCaps();
+// The slave's trailer, or 0 before a hello that carried one.
+uint16_t advertisedCaps();
+bool     capsAdvertised();
+// Advertised caps masked by the build. No trailer: Wi-Fi 6 and promiscuous
+// capture only, so a silent slave cannot turn Classic or BLE 5.4 on.
+uint16_t caps();
+const char* chipName();
+uint8_t  companionBus();
+// COMPANION_HOOK_OFF, SHIM, or READY. See radio_companion.h.
+int      wifi6Hook();
+int      ble54Hook();
+int      btClassicHook();
+// Datasheet features for this build's chip. The host-wired counts are 0
+// until COMPANION_BLE54_HOST_READY / COMPANION_BT_CLASSIC_HOST_READY exist,
+// and those macros are a compile error until the calls do.
+uint32_t ble54SiliconFeatures();
+uint32_t ble54HostFeatures();
+uint32_t classicSiliconFeatures();
+uint32_t classicHostFeatures();
+
 // The slave's hello tag ("squach-sniff 1"), or "" before a hello was answered.
 const char* tag();
 

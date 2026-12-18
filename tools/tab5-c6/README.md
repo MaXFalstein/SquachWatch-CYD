@@ -58,7 +58,7 @@ the bench scripts. The P4 side (the app) is `[env:tab5]` in platformio.ini and
 
 | File | What it is |
 |---|---|
-| `squach_sniff.c` | Our addition to the stock slave. Idle until the host asks. Commands 0x5100 SNIFF, 0x5101 CHANNEL, 0x5102 HOP, 0x5103 HELLO; events 0x5180 ACK, 0x5181 HELLO, 0x5200 FRAME, 0x5201 STATS. |
+| `squach_sniff.c` | Our addition to the stock slave. Idle until the host asks. Commands 0x5100 SNIFF, 0x5101 CHANNEL, 0x5102 HOP, 0x5103 HELLO; events 0x5180 ACK, 0x5181 HELLO, 0x5200 FRAME, 0x5201 STATS. The hello event carries a capability trailer (include/radio_companion.h) after the tag. |
 | `test/` | Desk test of `squach_sniff.c` with stand-ins: `gcc -Istubs -o /tmp/sniff_test sniff_test.c && /tmp/sniff_test` in WSL. |
 | `slave_sdkconfig.defaults.esp32c6` | The slave's settings (adds peer data transfer, 8 handlers). |
 | `ota_patch.py`, `ota_hello_patch.py` | Patches for shadowlab's `tab5-p4-c6-sdio-ota` (Apache-2.0): retry the link, never write blind, ask for the hello, and never write more than twice without one. |
@@ -80,4 +80,12 @@ the bench scripts. The P4 side (the app) is `[env:tab5]` in platformio.ini and
 - To start over from nothing: fetch `espressif/esp_hosted==2.12.13` with the
   component manager into any IDF project, copy its `slave/` folder, add the
   two settings from `slave_sdkconfig.defaults.esp32c6`, and hook in
-  `squach_sniff.c` as above.
+  `squach_sniff.c` as above. Also copy `include/radio_companion.h` next to
+  it: the sniff file includes it.
+
+## ESP32-S31
+
+An ESP32-S31 in the coprocessor role is not this image and not this bus.
+The S31 has no SDIO slave. `[env:tab5-s31]` (`-DCOMPANION_ESP32_S31=1`) is
+the P4 side; the slave recipe is `build_s31_image.sh` and
+`slave_sdkconfig.defaults.esp32s31`. [docs/ESP32_S31_COMPANION.md](../../docs/ESP32_S31_COMPANION.md).
