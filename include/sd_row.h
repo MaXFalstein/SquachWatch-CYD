@@ -18,7 +18,11 @@
 namespace SdRow {
 
 // The buffer a caller gives line().
+#if defined(GNSS_DUAL_BAND_L1_L5)
+constexpr size_t ROW_MAX = 224;   // the seven columns, the fix, and the L1+L5 band columns
+#else
 constexpr size_t ROW_MAX = 144;
+#endif
 
 // "/squachwatch-YYYYMMDD.log" for a local day number (days since 1970), or
 // "/squachwatch-nodate.log" for 0. False if it did not fit.
