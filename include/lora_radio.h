@@ -2,7 +2,9 @@
 //
 // The chip is chosen at build time. The boards that ship LoRa carry an SX1262
 // and that is the default. -DLORA_LR2021 selects Semtech's LR2021 instead
-// (sub-GHz by default; the same sniffer and the same profiles). One radio in
+// (the same sniffer and the same sub-GHz profiles). -DLORA_LR2021_24GHZ and
+// -DLORA_LR2021_FLRC add the 2.4 GHz LoRa and FLRC rows; without them this
+// wrapper never leaves sub-GHz LoRa. One radio in
 // this build: a later change can hold two of these without the sniffer
 // learning a second chip, because the IRQ word below is the contract either
 // modem is translated into. Dual-radio is not this file.
@@ -48,6 +50,10 @@ bool startReceiveFor(uint32_t ms);
 // detPeak 0 = RadioLib's default for the SF; higher calls noise a preamble
 // less often, at some cost in range.
 bool startCad(uint8_t symbols, bool gotoRx, uint32_t rxMs, uint8_t detPeak = 0);
+// True when the modem now in force has no CAD. FLRC is that modem: the survey
+// listens for one short window instead, and a received frame is the hit.
+// Always false on an SX1262, an SX1276, and an LR2021 that is still in LoRa.
+bool detectByRx();
 void standby();
 
 // The IRQ word the sniffer matches against, and clearing some of it.

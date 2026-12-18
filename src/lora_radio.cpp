@@ -107,6 +107,9 @@ extern spi_device_handle_t dmaHAL;   // TFT_eSPI's device for the panel's DMA pu
 #define LORA_PIN_IRQ LORA_PIN_DIO1
 #endif
 #include <RadioLib.h>
+#if defined(LORA_LR2021) && (defined(LORA_LR2021_24GHZ) || defined(LORA_LR2021_FLRC))
+#include "lora_lr2021_modem.h"
+#endif
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <string.h>
@@ -242,6 +245,13 @@ uint16_t           s_bw10 = 2500;
 uint8_t            s_sync = 0x2B;
 uint8_t            s_pflags = 0;
 uint32_t           s_freqHz = 0;
+#if defined(LORA_LR2021) && (defined(LORA_LR2021_24GHZ) || defined(LORA_LR2021_FLRC))
+uint8_t            s_air = 0;     // 0 until the first apply; 2 while the modem is FLRC
+#endif
+#if defined(LORA_LR2021) && defined(LORA_LR2021_FLRC)
+Lr2021Hf::Plan     s_flrc;
+bool               s_flrcOk = false;
+#endif
 
 void IRAM_ATTR onDio1() {
     BaseType_t woken = pdFALSE;
@@ -521,8 +531,46 @@ void busHold()    {}
 void busRelease() {}
 #endif
 
+static void remember(const Lora::Profile& p) {
+    s_implicit    = (p.flags & Lora::PF_IMPLICIT) != 0;
+    s_implicitLen = p.implicitLen;
+    s_preamble    = p.preamble;
+    s_sf = p.sf; s_bw10 = p.bwKhz10; s_sync = p.sync; s_pflags = p.flags; s_freqHz = p.freqHz;
+}
+
 bool apply(const Lora::Profile& p) {
     if (!s_radio || !s_up.ok) return false;
+#if defined(LORA_LR2021) && (defined(LORA_LR2021_24GHZ) || defined(LORA_LR2021_FLRC))
+    const float tcxo = s_up.tcxoDeci ? (s_up.tcxoDeci / 10.0f) : 0.0f;
+    Lr2021Hf::Plan hp;
+    const bool hf = Lr2021Hf::planFor(p, hp);
+    if (hf && (hp.air == Lr2021Hf::Air::FLRC || hp.air == Lr2021Hf::Air::ELRS_FLRC)) {
+        const int16_t st = Lr2021Hf::applyFlrc(*s_radio, p, tcxo, s_air == 2);
+        if (st) { s_up.err = st; return false; }
+        s_air = 2;
+#if defined(LORA_LR2021_FLRC)
+        s_flrc = hp;
+        s_flrcOk = true;
+#endif
+        s_calHz = p.freqHz;
+        remember(p);
+        return true;
+    }
+    if (s_air == 2) {
+        // Back to LoRa. begin() is what RadioLib uses to leave FLRC: setModem
+        // does not know FLRC, and the LoRa setters refuse the wrong packet type.
+        // It resets the die. The setters below replace the defaults it writes.
+        const int16_t st = s_radio->begin(p.freqHz / 1000000.0f, p.bwKhz10 / 10.0f,
+                                          p.sf, p.cr ? p.cr : 5, p.sync, 10,
+                                          p.preamble ? p.preamble : 8, tcxo);
+        if (st) { s_up.err = st; return false; }
+        s_air = 1;
+#if defined(LORA_LR2021_FLRC)
+        s_flrcOk = false;
+#endif
+        s_calHz = p.freqHz;
+    }
+#endif
     s_radio->standby();
     // Image calibration is per band (the chip's own table: 902-928 is one
     // calibration, 863-870 another), so a hop inside one needs none; run it
@@ -552,10 +600,24 @@ bool apply(const Lora::Profile& p) {
     else                         st = s_radio->autoLDRO();
 #endif
     if (st) { s_up.err = st; return false; }
-    s_implicit    = (p.flags & Lora::PF_IMPLICIT) != 0;
-    s_implicitLen = p.implicitLen;
-    s_preamble    = p.preamble;
-    s_sf = p.sf; s_bw10 = p.bwKhz10; s_sync = p.sync; s_pflags = p.flags; s_freqHz = p.freqHz;
+#if defined(LORA_LR2021) && defined(LORA_LR2021_24GHZ)
+    // ExpressLRS LoRa is the long interleaver. The call above programmed the
+    // ordinary rate; this one replaces it. 406.25 kHz does not fit in the
+    // 100 Hz profile field (406.3 does, and both select the same register),
+    // so the exact width is written again when the two differ.
+    if (hf && hp.longInterleave) {
+        st = s_radio->setCodingRate(p.cr, true);
+        if (st) { s_up.err = st; return false; }
+    }
+    if (hf && hp.bwHz && hp.bwHz != (uint32_t)p.bwKhz10 * 100u) {
+        st = s_radio->setBandwidth(hp.bwHz / 1000.0f);
+        if (st) { s_up.err = st; return false; }
+    }
+#elif defined(LORA_LR2021) && defined(LORA_LR2021_FLRC)
+    (void)hf;
+    (void)hp;
+#endif
+    remember(p);
     return true;
 }
 
@@ -620,6 +682,14 @@ bool startCad(uint8_t symbols, bool gotoRx, uint32_t rxMs, uint8_t detPeak) {
     return st == RADIOLIB_ERR_NONE;
 }
 
+bool detectByRx() {
+#if defined(LORA_LR2021) && defined(LORA_LR2021_FLRC)
+    return s_air == 2;
+#else
+    return false;
+#endif
+}
+
 void standby() { if (s_radio && s_up.ok) s_radio->standby(); }
 
 uint16_t irq() {
@@ -660,7 +730,11 @@ bool readPacket(Lora::Packet& pk) {
     if (st != RADIOLIB_ERR_NONE && st != RADIOLIB_ERR_CRC_MISMATCH) { s_up.err = st; return false; }
     pk.len   = (uint8_t)len;
     pk.rssi  = (int16_t)lroundf(s_radio->getRSSI());
+#if defined(LORA_LR2021) && defined(LORA_LR2021_FLRC)
+    pk.snr4  = (s_air == 2) ? 0 : (int8_t)lroundf(s_radio->getSNR() * 4.0f);
+#else
     pk.snr4  = (int8_t)lroundf(s_radio->getSNR() * 4.0f);
+#endif
 #if defined(LORA_LR2021)
     // RadioLib 7.7.1 does not read the LR2021 frequency-error register.
     pk.ferrHz = 0;
@@ -670,6 +744,23 @@ bool readPacket(Lora::Packet& pk) {
     pk.freqHz = s_freqHz; pk.bwKhz10 = s_bw10; pk.sf = s_sf; pk.sync = s_sync; pk.pflags = s_pflags;
     pk.flags = 0;
     pk.cr = 0;
+#if defined(LORA_LR2021) && defined(LORA_LR2021_FLRC)
+    if (s_air == 2) {
+        // No LoRa header on FLRC. The CRC flag is the one the IRQ just raised;
+        // readData has already kept the payload. Time on air is the plan
+        // apply() stored, which is the row we are actually tuned to.
+        if (s_implicit) pk.flags |= Lora::PK_IMPLICIT;
+        if (s_pflags & Lora::PF_CRC) pk.flags |= Lora::PK_CRC_PRESENT;
+        if (flags & IRQ_CRC_ERR) pk.flags |= Lora::PK_CRC_ERR;
+        else if (pk.flags & Lora::PK_CRC_PRESENT) pk.flags |= Lora::PK_CRC_OK;
+        pk.toaUs = 0;
+        if (s_flrcOk) {
+            pk.toaUs = Lr2021Hf::flrcTimeOnAirUs(s_flrc.bitrateKbps, s_flrc.flrcCr, s_flrc.preamble,
+                                                4, pk.len, s_flrc.crcBytes, s_flrc.variable);
+        }
+        return true;
+    }
+#endif
     if (s_implicit) {
         pk.flags |= Lora::PK_IMPLICIT;
     } else {
