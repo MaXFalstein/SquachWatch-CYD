@@ -128,6 +128,8 @@
       "files": ["include/zlx_esp32_2_user_setup.h", "boards/zlx-esp32-2.json", "variants/zlx-esp32-2/*"] },
     { "env": "tab5",              "chip": "esp32p4", "tool": "pioarduino",  "flash": "16MB", "status": "release", "optional": true,
       "files": ["*/tab5_*", "boards/tab5.json", "tools/tab5-c6/*", "tools/tab5_wifi.py"] },
+    { "env": "tab5-s31",          "chip": "esp32p4", "tool": "pioarduino",  "flash": "16MB", "status": "compile",
+      "files": ["include/radio_companion.h", "docs/ESP32_S31_COMPANION.md", "tools/tab5-c6/slave_sdkconfig.defaults.esp32s31", "src/tab5_radio.cpp", "include/tab5_radio.h"] },
     { "env": "crowpanel-p4",      "chip": "esp32p4", "tool": "pioarduino",  "flash": "16MB", "status": "release", "owner": "ak-rex", "stage": "lab",
       "files": ["*/crowpanel_p4_*", "boards/crowpanel-p4.json", "variants/crowpanel-p4/*", "docs/CROWPANEL-P4.md"] },
 

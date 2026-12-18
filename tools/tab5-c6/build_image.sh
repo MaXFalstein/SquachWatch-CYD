@@ -15,6 +15,7 @@ SQUACH=/mnt/i/GitHub/SquachWatch-CYD/SquachWatch-CYD
 SLAVE=$HOME/tab5-c6/slave-2.12
 cd "$SLAVE"
 cp "$SQUACH/tools/tab5-c6/squach_sniff.c" main/
+cp "$SQUACH/include/radio_companion.h" main/
 cp "$SQUACH"/tools/tab5-c6/sense/* main/
 # The build list: the three C++ files beside squach_sniff.c, once.
 if ! grep -q sense_c6.cpp main/CMakeLists.txt; then

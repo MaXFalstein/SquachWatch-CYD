@@ -1,0 +1,57 @@
+# ESP32-S31 coprocessor defaults for the SquachWatch sniff slave.
+#
+# Do not feed this file to the ESP32-C6 slave build (build_image.sh). The C6
+# keeps slave_sdkconfig.defaults.esp32c6.
+#
+# This target is not GA in the ESP-Hosted host this repo's P4 core bundles
+# (2.12.13, SDIO). Build the slave only when all of the following are true;
+# docs/ESP32_S31_COMPANION.md has the why.
+#
+#   * ESP-IDF knows the chip:  idf.py --preview set-target esp32s31
+#     Stable docs for the chip start at ESP-IDF v6.1.1. The getting-started
+#     note still says the target is preview.
+#   * ESP-Hosted is >= 3.1.0, which is the release that adds ESP32-S31 as a
+#     coprocessor. 2.12.13 (what [env:tab5] must match) does not.
+#   * Transport is SPI full-duplex, SPI half-duplex, or UART.
+#     ESP32-S31 has no SDIO slave. Do not set CONFIG_ESP_SDIO_HOST_INTERFACE.
+#   * Bluetooth Classic over a dedicated HCI UART with Bluedroid on the host
+#     needs ESP-IDF commit 64018e19824 (v6.2 or later). BLE and Classic over
+#     the hosted transport are in ESP-Hosted 3.1.0. This firmware's host is
+#     NimBLE and does not start Classic; leave the controller in the image
+#     but expect the host hook to stay a shim until that stack exists.
+#
+# Uncomment a line only when menuconfig for that IDF offers the symbol.
+# An unknown CONFIG in sdkconfig.defaults fails the build on some IDF versions,
+# which is why the S31-only lines below are comments.
+
+# --- Shared with the C6 slave: the sniff extension needs both. ---
+CONFIG_ESP_HOSTED_ENABLE_PEER_DATA_TRANSFER=y
+CONFIG_ESP_HOSTED_MAX_CUSTOM_MSG_HANDLERS=8
+
+# --- Board and transport (ESP-Hosted >= 3.1.0, SPI full-duplex). ---
+# CONFIG_ESP_HOSTED_S31_DEV_BOARD=y
+# CONFIG_ESP_SPI_HOST_INTERFACE=y
+# CONFIG_IDF_TARGET="esp32s31"
+
+# --- Wi-Fi 6. Promiscuous capture is squach_sniff.c either way. When the
+# Wi-Fi header defines WIFI_PROTOCOL_11AX, sniff-on also sets 11b|11g|11n|11ax
+# on the station interface. HE beacons are management frames and already ride
+# the existing filter. ---
+# CONFIG_ESP_WIFI_CSI_ENABLED=y
+
+# --- Bluetooth: controller only, HCI to the host, BLE 5.4 + Classic. ---
+# CONFIG_BT_ENABLED=y
+# CONFIG_BT_CONTROLLER_ONLY=y
+# CONFIG_BT_BLUEDROID_ENABLED=
+# CONFIG_BT_BLE_ENABLED=y
+# CONFIG_BT_CLASSIC_ENABLED=y
+# CONFIG_BT_BLE_50_FEATURES_SUPPORTED=y
+# The 5.4 feature set (PAwR, encrypted advertising data, subrating, LE Audio,
+# direction finding) follows the controller Kconfig of IDF >= 6.1. Turn on
+# the symbols menuconfig shows for those; do not invent names here. The host
+# still reports COMPANION_HOOK_SHIM for BLE 5.4 and Classic until
+# COMPANION_BLE54_HOST_READY / COMPANION_BT_CLASSIC_HOST_READY are real.
+
+# --- CPU, partitions, buffers: start from the C6 file's shapes once the
+# S31 target's Kconfig accepts them. Copy, do not assume the same MHz or
+# the same partition filename (the C6 file points at partitions.esp32c6.csv). ---

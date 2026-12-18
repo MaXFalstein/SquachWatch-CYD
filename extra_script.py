@@ -318,3 +318,13 @@ def patch_tft_espi_for_p4(env):
 if env["PIOENV"] == "tab5" or env["PIOENV"].startswith("tab5-") or env["PIOENV"] == "crowpanel-p4" or env["PIOENV"] == "signature27-p4-pod":
     if env["PIOENV"] not in ("tab5-paneltest", "tab5-radiotest"):   # the bench builds have no TFT_eSPI at all
         patch_tft_espi_for_p4(env)
+
+# [env:tab5-s31] extends the Tab5 env and must not inherit its embedded C6
+# image. An empty board_build.embed_files is the override; this refuses the
+# build if that override did not take, because writing c6_radio.bin to an
+# ESP32-S31 is not a recovery path.
+if env["PIOENV"] == "tab5-s31":
+    embedded = env.GetProjectOption("board_build.embed_files", "")
+    print("tab5-s31 embed_files: %r" % (embedded,))
+    if embedded and "c6_radio" in str(embedded):
+        raise Exception("tab5-s31 still embeds tools/tab5-c6/c6_radio.bin")
