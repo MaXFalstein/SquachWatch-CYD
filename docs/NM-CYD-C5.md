@@ -113,8 +113,14 @@ up to the radio's country setting, and the boot log says how many it accepted.
 5 GHz channels are shown on screen, and **WIFI BANDS** in Settings switches
 between `2.4+5` (the default) and `2.4`.
 
-**Still unused: 802.15.4.** The chip can hear Zigbee/Thread traffic; nothing in
-the firmware listens for it yet.
+**802.15.4 is compiled, not started, on `esp32-c5-5ghz`.** The chip can hear
+Zigbee and Thread. The shipping `nm-cyd-c5` image still does not listen: the
+802.15.4 radio is the same 2.4 GHz front end as the Wi-Fi sniffer.
+`env:esp32-c5-5ghz` builds the parser, the regulatory 5 GHz table and the
+companion pipe (`-DENABLE_IEEE802154=1`, `-DWIFI_5GHZ_ESP32_C5=1`) and leaves
+the radio idle until `Ieee802154::radioStart()`. See
+[ESP32-C5 5 GHz and 802.15.4](ESP32_C5_5GHZ_802154.md). That env has been
+compiled and its parser unit-tested; it has not been run on a board.
 
 ## Validation
 
