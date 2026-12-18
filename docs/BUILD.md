@@ -102,7 +102,9 @@ mirrored text and washed-out colours on `rlphantom-r`; `*-crowd`, `*-flood`,
 capacitive build) has never run on a real board. `tab5` is the M5Stack
 Tab5, experimental, and its C6 radio needs our firmware first; see
 [TAB5](TAB5.md). `tab5-paneltest` and `tab5-radiotest` are its bench
-builds.
+builds. `esp32-c5-5ghz` is `nm-cyd-c5` plus the 5 GHz companion module and
+the 802.15.4 parser; it is not on the flasher. See
+[ESP32-C5 5 GHz and 802.15.4](ESP32_C5_5GHZ_802154.md).
 
 The DIYmalls JC2432W328C does not need its own environment: `cyd` and
 `cyd-fast` probe for its capacitive I²C touch controller at startup and fall

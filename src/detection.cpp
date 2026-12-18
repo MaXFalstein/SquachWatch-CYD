@@ -96,6 +96,12 @@ static void logOwner(const Detection& det, uint8_t st, uint8_t frame) {
 #include <esp_heap_caps.h>
 #include <string.h>
 #include <atomic>
+#if WIFI_5GHZ_ESP32_C5
+#include "wifi_5ghz_c5.h"
+#endif
+#if ENABLE_IEEE802154
+#include "ieee802154_scanner.h"
+#endif
 #include "ad_fields.h"
 #if !defined(TAB5)   // the Tab5's card is not driven yet; nothing here reads SD directly anyway
 #include <SD.h>
@@ -1311,6 +1317,13 @@ bool DetectionEngine::init() {
     _sd.begin();
     BOOT_STAGE(8);
 
+#if WIFI_5GHZ_ESP32_C5
+    Wifi5C5::begin();
+#endif
+#if ENABLE_IEEE802154
+    Ieee802154::begin();
+#endif
+
     return true;
 }
 
@@ -1867,6 +1880,20 @@ void DetectionEngine::loop() {
         drainHostedFrames();
 #endif
         hopChannel();
+#if WIFI_5GHZ_ESP32_C5 || ENABLE_IEEE802154
+        {
+            // Companion link and the 802.15.4 scanner. Both no-op until
+            // something starts them (a host command, radioStart()); the
+            // 2.4 GHz hop above is unchanged.
+            const uint32_t radioNow = millis();
+#if WIFI_5GHZ_ESP32_C5
+            Wifi5C5::poll(radioNow);
+#endif
+#if ENABLE_IEEE802154
+            Ieee802154::poll(radioNow);
+#endif
+        }
+#endif
         processWiFiQ();
         processDeauthQ();
     }
