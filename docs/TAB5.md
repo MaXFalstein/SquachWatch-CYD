@@ -128,6 +128,11 @@ and that is what the detector needs.
  esp-nimble-cpp ◄─ NimBLE host ◄── HCI over SDIO ◄─ BT controller (stock)
 ```
 
+An ESP32-S31 in that coprocessor role is a different chip and a different
+bus (it has no SDIO slave). The sniff messages stay the ones in the diagram.
+That build is `[env:tab5-s31]`, documented in
+[ESP32_S31_COMPANION.md](ESP32_S31_COMPANION.md). This page stays the onboard C6.
+
 ### WiFi: our sniff extension
 
 `tools/tab5-c6/squach_sniff.c` is added to the stock ESP-Hosted 2.12.13 slave.

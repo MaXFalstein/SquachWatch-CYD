@@ -1,12 +1,15 @@
 /*
- * SquachWatch sniff extension for the ESP-Hosted co-processor (ESP32-C6).
+ * SquachWatch sniff extension for the ESP-Hosted co-processor.
  *
- * The M5Stack Tab5's radio is an ESP32-C6 behind an SDIO link; stock
- * ESP-Hosted has no promiscuous mode. This file rides on the stock slave
- * unchanged: it registers a few custom-message handlers (ESP-Hosted's
- * CustomRpc, "peer data transfer") and does nothing at all until the host
- * asks. Booting is identical to the stock image -- that is the point: a
- * crash at boot would brick the radio (no rollback on the C6).
+ * The M5Stack Tab5's radio is an ESP32-C6 behind an SDIO link. The same
+ * file builds for an ESP32-S31 coprocessor with -DCOMPANION_ESP32_S31=1
+ * (include/radio_companion.h): the frames are the same, the bus under
+ * them is not (the S31 has no SDIO slave). Stock ESP-Hosted has no
+ * promiscuous mode. This file rides on the stock slave unchanged: it
+ * registers a few custom-message handlers (ESP-Hosted's CustomRpc, "peer
+ * data transfer") and does nothing at all until the host asks. Booting
+ * is identical to the stock image -- that is the point: a crash at boot
+ * would brick the radio (no rollback on the C6).
  *
  * What it forwards, once SNIFF_ON:
  *   - management frames of the kinds the detector reads (beacon, probe
@@ -27,6 +30,7 @@
 #include <stdbool.h>
 #include "esp_log.h"
 #include "esp_wifi.h"
+#include "radio_companion.h"
 #include "esp_timer.h"
 #include "esp_hosted_peer_data.h"
 #include "freertos/FreeRTOS.h"
@@ -106,6 +110,32 @@ static bool data_seen(const uint8_t *mac) {
     return false;
 }
 
+/* Wi-Fi 6: HE beacons are ordinary management frames, so the filter below
+ * already forwards them. What the shim cannot do, until esp_wifi.h defines
+ * WIFI_PROTOCOL_11AX, is ask the radio to speak 11ax. A failure here does
+ * not stop promiscuous capture. */
+static void squach_wifi6_on_sniff(void) {
+#if (COMPANION_BUILD_CAPS & COMPANION_CAP_WIFI6) && defined(WIFI_PROTOCOL_11AX)
+#ifndef WIFI_IF_STA
+#define WIFI_IF_STA 0
+#endif
+#ifndef WIFI_PROTOCOL_11B
+#define WIFI_PROTOCOL_11B 1
+#endif
+#ifndef WIFI_PROTOCOL_11G
+#define WIFI_PROTOCOL_11G 2
+#endif
+#ifndef WIFI_PROTOCOL_11N
+#define WIFI_PROTOCOL_11N 4
+#endif
+    const uint8_t map = (uint8_t)(WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_11AX);
+    const esp_err_t e = esp_wifi_set_protocol(WIFI_IF_STA, map);
+    if (e != ESP_OK) ESP_LOGI(TAG, "wifi6 protocol: %s (promiscuous capture still starts)", esp_err_to_name(e));
+#else
+    /* Shim: capture does not wait on a protocol bit the header does not have. */
+#endif
+}
+
 /* In the WiFi task: decide fast, copy little, hand off. */
 static void rx_cb(void *buf, wifi_promiscuous_pkt_type_t kind) {
     if (!s_on) return;
@@ -171,6 +201,7 @@ static void on_sniff(uint32_t id, const uint8_t *d, size_t n, void *ctx) {
     esp_err_t e = ESP_OK;
     if (d[0]) {
         memset(&s_stats, 0, sizeof s_stats); memset(s_slots, 0, sizeof s_slots);
+        squach_wifi6_on_sniff();
         wifi_promiscuous_filter_t f = { .filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA };
         esp_wifi_set_promiscuous_filter(&f);
         esp_wifi_set_promiscuous_rx_cb(rx_cb);
@@ -206,8 +237,13 @@ static void on_hop(uint32_t id, const uint8_t *d, size_t n, void *ctx) {
 
 static void on_hello(uint32_t id, const uint8_t *d, size_t n, void *ctx) {
     struct __attribute__((packed)) { char tag[16]; uint8_t on; uint8_t sensing; } h;
+    companion_hello_caps_t caps;
+    uint8_t buf[sizeof h + sizeof caps];
     memset(&h, 0, sizeof h); strncpy(h.tag, SQUACH_TAG, sizeof h.tag - 1); h.on = s_on; h.sensing = squach_sense_on();
-    esp_hosted_send_custom_data(EVT_HELLO, (const uint8_t *)&h, sizeof h);
+    companion_fill_hello_caps(&caps);
+    memcpy(buf, &h, sizeof h);
+    memcpy(buf + sizeof h, &caps, sizeof caps);
+    esp_hosted_send_custom_data(EVT_HELLO, buf, sizeof buf);
 }
 
 void squach_sniff_init(void) {
