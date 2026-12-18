@@ -121,6 +121,12 @@ struct DiagnosticsInfo {
     uint32_t wdWritten = 0, wdSkipped = 0, wdDropped = 0;
     const char* wdFile = "";
 #endif
+#if defined(GNSS_DUAL_BAND_L1_L5)
+    // Dual-band fix quality, drawn when a GSV signal id, a GGA quality or a
+    // NAV-PVT has been seen. Empty until then.
+    bool gnssHave = false;
+    char gnssBand[48] = "";
+#endif
 };
 
 void uiDiagnosticsInit(TFT_eSPI& t);

@@ -95,6 +95,8 @@ MeowKit-S3 (see [MEOWKIT](MEOWKIT.md)); `waveshare-c5-28` is the
 Waveshare ESP32-C5-Touch-LCD-2.8 (see [WAVESHARE-C5-28](WAVESHARE-C5-28.md));
 `cyd-gps`, `cyd-ili9341-gps` and `freenove-s3-35-gps` are
 the GPS builds for a module you wire on (see [PINOUT](PINOUT.md));
+`gnss-l1l5-halow` is the CYD GPS build plus dual-band L1+L5 GNSS and
+optional MM8108 Wi-Fi HaLow (see [GNSS_L1L5_AND_HALOW](GNSS_L1L5_AND_HALOW.md));
 `rlphantom-r-alt` is for the RL Phantom batch that shows a noise band,
 mirrored text and washed-out colours on `rlphantom-r`; `*-crowd`, `*-flood`,
 `twatch-s3-loratx` and the `crowpanel7-*` extras are bench builds,

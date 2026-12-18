@@ -1,5 +1,6 @@
 // SquachWatch-CYD — SD log implementation
 #include <fcntl.h>
+#include <string.h>
 #include <unistd.h>
 #include "film_sound.h"
 #include "sd_log.h"
@@ -319,6 +320,19 @@ void SdLog::logEvent(const Detection& d) {
     SdRow::line(line, sizeof(line), d,
                 Clock::trusted() ? Clock::nowEpoch() : 0, millis(),
                 &Gnss::fix(), Gnss::faked(), millis());
+#if defined(GNSS_DUAL_BAND_L1_L5)
+    {
+        char extra[72];
+        const int e = GnssL1L5::logColumns(extra, sizeof extra);
+        const size_t len = strlen(line);
+        if (e > 0 && len && line[len - 1] == '\n' && len + (size_t)e < sizeof line) {
+            line[len - 1] = 0;
+            memcpy(line + len - 1, extra, (size_t)e);
+            line[len - 1 + (size_t)e] = '\n';
+            line[len + (size_t)e] = 0;
+        }
+    }
+#endif
 #else
     SdRow::line(line, sizeof(line), d,
                 Clock::trusted() ? Clock::nowEpoch() : 0, millis(),

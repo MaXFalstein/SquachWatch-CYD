@@ -95,6 +95,7 @@ void onGga(char** f, uint8_t n, uint32_t nowMs) {
     if (n < 10) return;
     const int q = atoi(f[6]);
     s_fix.used = (uint8_t)atoi(f[7]);
+    GnssL1L5::noteNmeaQuality(q, (int)s_fix.used);
     // No fix from the module: keep a fake or a phone's position rather than drop it.
     if (q <= 0) { s_fix.valid = (s_faked || s_phone) && s_fix.valid; return; }
     int32_t la, lo;
@@ -133,12 +134,30 @@ void onGsv(const char* id, char** f, uint8_t n) {
     const int total = atoi(f[1]), num = atoi(f[2]);
     if (num == 1) s_heardNow[t] = 0;
     // Four satellites a message at most: PRN, elevation, azimuth, SNR. A
-    // trailing signal-ID field (NMEA 4.10) makes the count odd; ignored.
+    // trailing signal-ID field (NMEA 4.10/4.11) is the leftover field; the
+    // quadruple walk stops before it. The dual-band build reads that id.
+    uint8_t heardMsg = 0;
     for (uint8_t k = 4; k + 3 < n; k += 4)
-        if (f[k][0] && f[k + 3][0] && atoi(f[k + 3]) > 0) s_heardNow[t]++;
+        if (f[k][0] && f[k + 3][0] && atoi(f[k + 3]) > 0) { s_heardNow[t]++; heardMsg++; }
+    int sig = -1;
+    if (n >= 5) {
+        const int groups = (int)(n - 4) / 4;
+        const int sigAt = 4 + groups * 4;
+        if (sigAt == (int)n - 1 && f[sigAt][0]) sig = GnssL1L5::hexSignal(f[sigAt]);
+    }
     if (num == total) {
         s_viewDone[t]  = (uint8_t)atoi(f[3]);
         s_heardDone[t] = s_heardNow[t];
+    }
+    GnssL1L5::noteNmeaGsv(id, sig, heardMsg, (uint8_t)atoi(f[3]), num, total);
+    // With a signal id, the headline count is the busiest signal of this
+    // talker, not whichever GSV group happened to finish last.
+    if (sig > 0 && num == total) {
+        uint8_t v = 0, h = 0;
+        if (GnssL1L5::talkerSky(id, v, h)) {
+            s_viewDone[t] = v;
+            s_heardDone[t] = h;
+        }
     }
 }
 
@@ -177,6 +196,10 @@ bool sentence(const char* s, uint32_t nowMs) {
 
 void feed(char c, uint32_t nowMs) {
     s_bytes++;
+    // UBX frames share the UART with NMEA on a dual-band module. A byte that
+    // belongs to one is not also a sentence. With the flag off this returns
+    // false and the line assembler is unchanged.
+    if (GnssL1L5::feedByte((uint8_t)c, nowMs)) return;
     if (c == '$') s_len = 0;
     if (c == '\n' || c == '\r') {
         if (s_len) {
@@ -200,10 +223,10 @@ const Fix& fix() { return s_fix; }
 const char* status(uint32_t nowMs, char* buf, size_t n) {
     const bool talking = s_lastGoodMs && (int32_t)(nowMs - s_lastGoodMs) < 5000;
     if (!talking) snprintf(buf, n, "NO GPS");
-    else if (fresh(nowMs) && !s_faked) snprintf(buf, n, "FIX %u SATS", s_fix.used);
+    else if (fresh(nowMs) && !s_faked) snprintf(buf, n, "FIX %u SATS%s", s_fix.used, GnssL1L5::bandTag());
     // No antenna verdict from its TXT: the Unit GPS v1.1 says ANTENNA OPEN
     // with its built-in antenna working. The log keeps the text.
-    else snprintf(buf, n, "FINDING %u SATS", sky().heard);
+    else snprintf(buf, n, "FINDING %u SATS%s", sky().heard, GnssL1L5::bandTag());
     return buf;
 }
 
@@ -238,6 +261,7 @@ void reset() {
     memset(s_heardDone, 0, sizeof s_heardDone);
     memset(s_heardNow, 0, sizeof s_heardNow);
     s_len = 0;
+    GnssL1L5::reset();
 }
 
 uint32_t toEpoch(int y, int m, int d, int h, int mi, int s) {
@@ -274,5 +298,25 @@ void phone(int32_t lat7, int32_t lon7, uint8_t accM, uint32_t epoch, uint32_t no
 }
 
 bool fromPhone() { return s_phone && s_fix.valid; }
+
+#if defined(GNSS_DUAL_BAND_L1_L5)
+void applyUbxFix(int32_t lat7, int32_t lon7, int16_t altM, uint8_t accM,
+                 uint8_t used, uint32_t epoch, bool haveEpoch, uint32_t nowMs) {
+    s_faked = false;
+    s_phone = false;
+    s_fix.valid = true;
+    s_fix.lat7 = lat7;
+    s_fix.lon7 = lon7;
+    s_fix.altM = altM;
+    s_fix.accM = accM ? accM : 1;
+    s_fix.used = used;
+    s_fix.atMs = nowMs;
+    if (haveEpoch) {
+        s_rmcEpoch = epoch;
+        s_rmcDay = epoch - (epoch % 86400u);
+        s_fix.epoch = epoch;
+    }
+}
+#endif
 
 }  // namespace Gnss

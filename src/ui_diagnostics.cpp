@@ -166,6 +166,10 @@ void uiDiagnosticsTick(TFT_eSPI& t, uint32_t now, const DetectionEngine& eng, co
         y = drawLine(t, y, Theme::CYAN, "WIGLE:", "%s", info.wdFile && *info.wdFile ? info.wdFile : "no file yet");
     }
 #endif
+#if defined(GNSS_DUAL_BAND_L1_L5)
+    if (info.gnssHave)
+        y = drawLine(t, y, Theme::CYAN, "BAND:", "%s", info.gnssBand);
+#endif
 #if SQUACH_MESH
     // Unlike BLE SEEN's old "advertising" flag, this is read from NimBLE's
     // actual controller state. Failed starts can leave the UI looking like
