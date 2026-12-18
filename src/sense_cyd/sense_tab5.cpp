@@ -70,7 +70,9 @@ char     s_pendSsid[33] = "", s_pendPass[65] = "";   // held while it looks, for
 uint32_t s_monLines = 0;
 
 void uartOpen() {
-#if defined(CROWPANEL_P4)
+#if defined(CROWPANEL_P4) || defined(SIGNATURE27_P4_POD)
+    // CrowPanel: 37/38 are the console. Signature 27: they are the Sailfish
+    // handoff UART. Either way this probe must not take the pins.
     return;
 #endif
     if (s_uart) return;
