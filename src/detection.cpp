@@ -18,6 +18,9 @@
 #include "clock.h"
 #include "sound.h"
 #include "tag_ring.h"
+#if defined(SIGNATURE27_P4_POD)
+#include "signature27_port.h"
+#endif
 #if SQW_BOOT_POWEROFF
 void bootStage(uint8_t s);   // main.cpp: the power diary's steps through setup()
 #define BOOT_STAGE(n) bootStage(n)
@@ -440,6 +443,12 @@ class BleScanCallbacks : public NimBLEScanCallbacks {
     // quiet room right up to the crash.
     void onDiscovered(const NimBLEAdvertisedDevice* adv) override {
         s_advRaw++;
+#if defined(SIGNATURE27_P4_POD)
+        {
+            const std::vector<uint8_t>& pl = adv->getPayload();
+            Sig27::noteBle(pl.data(), (uint16_t)pl.size(), (int8_t)adv->getRSSI());
+        }
+#endif
 #if defined(TWATCH_S3)
         noteBleAddress(adv->getAddress().getBase()->val);
 #endif
@@ -913,6 +922,9 @@ volatile bool g_sniffMuted = false;
 
 static void onWifiFrame(const uint8_t* frame, uint16_t sigLen, uint16_t avail, int8_t rssi, uint8_t channel) {
     s_wifiRaw++;
+#if defined(SIGNATURE27_P4_POD)
+    if (frame && avail) Sig27::noteWifi(frame, avail, sigLen, rssi, channel);
+#endif
     if (!g_engine) return;
     {
         const uint8_t ch = channel;
