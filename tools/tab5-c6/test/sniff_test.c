@@ -18,6 +18,16 @@ typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_ERR_INVALID_ARG 0x102
 #define ESP_LOGI(t, ...) do { printf("[%s] ", t); printf(__VA_ARGS__); printf("\n"); } while (0)
+#if defined(WIFI_PROTOCOL_11AX)
+static int g_protoSets;
+static uint8_t g_protoMap;
+static esp_err_t esp_wifi_set_protocol(uint8_t ifx, uint8_t protocol_bitmap) {
+    (void)ifx;
+    g_protoSets++;
+    g_protoMap = protocol_bitmap;
+    return ESP_OK;
+}
+#endif
 static const char *esp_err_to_name(esp_err_t e) { return e ? "ERR" : "ESP_OK"; }
 
 static int64_t g_us;
@@ -87,6 +97,23 @@ int main(void) {
     CHECK(g_ncb == 4, "four handlers registered, got %d", g_ncb);
     host_send(CMD_HELLO, NULL, 0);
     CHECK(g_nsent == 1 && g_sent[0].id == EVT_HELLO && strcmp((const char *)g_sent[0].d, SQUACH_TAG) == 0 && g_sent[0].d[16] == 0, "hello answers with the tag, not sniffing");
+    CHECK(g_sent[0].len == COMPANION_HELLO_CAPS_OFF + sizeof(companion_hello_caps_t), "hello carries the capability trailer, got %u", g_sent[0].len);
+    {
+        companion_hello_caps_t want;
+        const companion_hello_caps_t *got = (const companion_hello_caps_t *)(g_sent[0].d + COMPANION_HELLO_CAPS_OFF);
+        companion_fill_hello_caps(&want);
+        CHECK(got->chip == want.chip && got->bus == want.bus && got->caps == want.caps, "trailer identity chip %u bus %u caps 0x%x", got->chip, got->bus, got->caps);
+        CHECK(got->wifi6_hook == want.wifi6_hook && got->ble54_hook == want.ble54_hook && got->classic_hook == want.classic_hook && got->sdk_ga == want.sdk_ga, "trailer hooks");
+        CHECK((got->caps & COMPANION_CAP_PROMISC) != 0, "promiscuous capture is advertised");
+#if defined(COMPANION_ESP32_S31)
+        CHECK(got->chip == COMPANION_ID_ESP32_S31 && got->bus == COMPANION_BUS_SPI, "S31 trailer is SPI");
+        CHECK((got->caps & COMPANION_CAP_WIFI6) && (got->caps & COMPANION_CAP_BLE_5_4) && (got->caps & COMPANION_CAP_BT_CLASSIC), "S31 silicon caps");
+        CHECK(got->ble54_hook == COMPANION_HOOK_SHIM && got->classic_hook == COMPANION_HOOK_SHIM, "BLE 5.4 and Classic stay shimmed");
+#else
+        CHECK(got->chip == COMPANION_ID_ESP32_C6 && got->bus == COMPANION_BUS_SDIO, "default trailer is the C6 on SDIO");
+        CHECK((got->caps & (COMPANION_CAP_BLE_5_4 | COMPANION_CAP_BT_CLASSIC)) == 0, "C6 does not advertise BLE 5.4 or Classic");
+#endif
+    }
     g_nsent = 0;
     const uint8_t a[6] = {1,2,3,4,5,6}, b[6] = {9,9,9,9,9,9};
 
@@ -102,6 +129,11 @@ int main(void) {
     /* On. */
     uint8_t on = 1; host_send(CMD_SNIFF, &on, 1);
     CHECK(g_promisc && g_rxcb, "promiscuous on with our callback");
+#if defined(WIFI_PROTOCOL_11AX)
+    CHECK(g_protoSets == 1 && (g_protoMap & WIFI_PROTOCOL_11AX) != 0, "11ax protocol selected when the SDK has it (calls %d map 0x%02x)", g_protoSets, g_protoMap);
+#else
+    /* No WIFI_PROTOCOL_11AX in this stand-in: capture must not wait on it. */
+#endif
     g_nsent = 0;
 
     /* Beacon (fc0 0x80) forwarded whole; probe req (0x40), deauth (0xC0), disassoc (0xA0) too; others not. */

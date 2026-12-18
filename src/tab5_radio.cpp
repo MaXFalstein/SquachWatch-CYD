@@ -20,6 +20,9 @@
 //     re-initialising the bus, and only after the panel is up.
 #if defined(TAB5)
 #include "tab5_radio.h"
+// "[" + COMPANION_LOG_TAG + "] " so the C6 build still prints [c6] and the
+// S31 build prints [s31]. The rest of the line is a string literal.
+#define C6LOG "[" COMPANION_LOG_TAG "] "
 #include "tab5_panel.h"
 #include <Arduino.h>
 #if !defined(CROWPANEL_P4)
@@ -39,8 +42,11 @@ extern "C" {
 #include <Preferences.h>
 
 // Our C6 image, linked in whole (board_build.embed_files in [env:tab5]).
+// The S31 env does not embed it: that blob is C6 firmware.
+#if !defined(COMPANION_ESP32_S31)
 extern const uint8_t c6_image_start[] asm("_binary_tools_tab5_c6_c6_radio_bin_start");
 extern const uint8_t c6_image_end[]   asm("_binary_tools_tab5_c6_c6_radio_bin_end");
+#endif
 }
 
 namespace {
@@ -83,6 +89,8 @@ const UBaseType_t Q_DEPTH = 32;         // 32 x 608 B: a burst of beacons on a b
 char              s_tag[17] = "";
 volatile uint32_t s_helloAt = 0;
 volatile uint8_t  s_helloSniffing = 0;
+companion_hello_caps_t s_slaveCaps = {};
+bool              s_slaveCapsKnown = false;
 Tab5Radio::Stats  s_stats = {};
 // Filled on the RPC receive task, which is the only caller of onFrame: a
 // static rather than a 608-byte local on that task's stack.
@@ -121,6 +129,13 @@ void onHello(uint32_t, const uint8_t* d, size_t n, void*) {
     s_tag[16] = 0;
     s_helloSniffing = h.sniffing;
     s_helloAt = millis() ? millis() : 1;
+    // Old images stop after the sniffing byte (and the sensing byte the C6
+    // added later). The capability trailer is only there when the payload
+    // is long enough; a short hello must not be read as Classic or BLE 5.4.
+    if (n >= COMPANION_HELLO_CAPS_OFF + sizeof(companion_hello_caps_t)) {
+        memcpy(&s_slaveCaps, d + COMPANION_HELLO_CAPS_OFF, sizeof s_slaveCaps);
+        s_slaveCapsKnown = true;
+    }
 }
 
 void onStats(uint32_t, const uint8_t* d, size_t n, void*) {
@@ -151,7 +166,7 @@ void diagTask(void*) {
         const uint32_t beat = s_loopBeat;
         if (beat == lastBeat && s_up && !s_sensingLink) {
             stalledFor += 5;
-            Serial.printf("[c6] LOOP STALLED %lu s: last at %s; sends %lu (fails %lu, last %lu us, max %lu us); rx %lu, qfull %lu, pending %u; heap %lu\n",
+            Serial.printf(C6LOG "LOOP STALLED %lu s: last at %s; sends %lu (fails %lu, last %lu us, max %lu us); rx %lu, qfull %lu, pending %u; heap %lu\n",
                           (unsigned long)stalledFor, (const char*)s_where, (unsigned long)s_sends, (unsigned long)s_sendFails,
                           (unsigned long)s_sendUsLast, (unsigned long)s_sendUsMax, (unsigned long)s_stats.received,
                           (unsigned long)s_stats.queueFull, (unsigned)(s_q ? uxQueueMessagesWaiting(s_q) : 0), (unsigned long)ESP.getFreeHeap());
@@ -159,7 +174,7 @@ void diagTask(void*) {
         lastBeat = beat;
         if (millis() - minuteAt >= 60000) {
             minuteAt = millis();
-            Serial.printf("[c6] link: sends %lu (fails %lu, last %lu us, max %lu us); c6 seen %lu fwd %lu drop %lu ch %u; rx %lu qfull %lu\n",
+            Serial.printf(C6LOG "link: sends %lu (fails %lu, last %lu us, max %lu us); slave seen %lu fwd %lu drop %lu ch %u; rx %lu qfull %lu\n",
                           (unsigned long)s_sends, (unsigned long)s_sendFails, (unsigned long)s_sendUsLast, (unsigned long)s_sendUsMax,
                           (unsigned long)s_stats.seen, (unsigned long)s_stats.forwarded, (unsigned long)s_stats.dropped,
                           (unsigned)s_stats.channel, (unsigned long)s_stats.received, (unsigned long)s_stats.queueFull);
@@ -181,7 +196,7 @@ bool send(uint32_t id, const void* p, size_t n) {
     s_where = "idle";
     if (e != ESP_OK) {
         s_sendFails++;
-        Serial.printf("[c6] send %04lx (%u B) refused: %s\n", (unsigned long)id, (unsigned)n, esp_err_to_name(e));
+        Serial.printf(C6LOG "send %04lx (%u B) refused: %s\n", (unsigned long)id, (unsigned)n, esp_err_to_name(e));
     }
     return e == ESP_OK;
 }
@@ -195,10 +210,68 @@ bool powerOn() {
     // catches an expander that is not answering.
     const auto r = lgfx::i2c::bitOn(PI4IO2_PORT, PI4IO2_ADDR, PI4IO2_OUT, WLAN_PWR_EN, PI4IO2_FREQ);
     if (!r.has_value()) {
-        Serial.println("[c6] the radio's power bit did not take (expander 0x44 not answering)");
+        Serial.println(C6LOG "the radio's power bit did not take (expander 0x44 not answering)");
         return false;
     }
     return true;
+#endif
+}
+
+// The bus, before esp_hosted_init(). The C6 build is the SDIO block the Tab5
+// bench settled. The S31 build is SPI full-duplex, but only when the host
+// library was actually built for SPI (-DCOMPANION_HOST_SPI=1). This core's
+// header declares esp_hosted_spi_set_config and INIT_DEFAULT_HOST_SPI_CONFIG
+// anyway; the SDIO library does not provide them, so calling them fails the
+// link. The S31 build therefore stops here instead of running the SDIO
+// sequence against a chip with no SDIO slave.
+bool configureTransport() {
+#if COMPANION_BUS == COMPANION_BUS_SPI
+#if defined(COMPANION_HOST_SPI)
+    struct esp_hosted_spi_config cfg = INIT_DEFAULT_HOST_SPI_CONFIG();
+    cfg.pin_sclk.pin = COMPANION_S31_PIN_SCLK;
+    cfg.pin_mosi.pin = COMPANION_S31_PIN_MOSI;
+    cfg.pin_miso.pin = COMPANION_S31_PIN_MISO;
+    cfg.pin_cs.pin = COMPANION_S31_PIN_CS;
+    cfg.pin_handshake.pin = COMPANION_S31_PIN_HANDSHAKE;
+    cfg.pin_data_ready.pin = COMPANION_S31_PIN_DATA_READY;
+    cfg.pin_reset.pin = COMPANION_S31_PIN_RESET;
+    Serial.printf(C6LOG "spi full-duplex clk %d mosi %d miso %d cs %d handshake %d data-ready %d reset %d\n",
+                  cfg.pin_sclk.pin, cfg.pin_mosi.pin, cfg.pin_miso.pin, cfg.pin_cs.pin,
+                  cfg.pin_handshake.pin, cfg.pin_data_ready.pin, cfg.pin_reset.pin);
+    const esp_err_t e = (esp_err_t)esp_hosted_spi_set_config(&cfg);
+    if (e != ESP_OK && e != ESP_ERR_NOT_ALLOWED) {
+        Serial.printf(C6LOG "spi config refused: %s\n", esp_err_to_name(e));
+        return false;
+    }
+    return true;
+#else
+    Serial.println(C6LOG "ESP32-S31 has no SDIO slave. ESP-Hosted 3.1.0 carries it on SPI full-duplex, SPI half-duplex, or UART. This core's host is ESP-Hosted 2.12.13 built for SDIO (the SPI symbols are declared and not linked). The link is not started. Pass -DCOMPANION_HOST_SPI=1 only on a host library built for SPI. Promiscuous capture is the same squach_sniff channel once that host is linked. See docs/ESP32_S31_COMPANION.md");
+    return false;
+#endif
+#else
+    struct esp_hosted_sdio_config cfg = INIT_DEFAULT_HOST_SDIO_CONFIG();
+    cfg.pin_clk.pin = SDIO_CLK; cfg.pin_cmd.pin = SDIO_CMD;
+    cfg.pin_d0.pin = SDIO_D0; cfg.pin_d1.pin = SDIO_D1; cfg.pin_d2.pin = SDIO_D2; cfg.pin_d3.pin = SDIO_D3;
+    cfg.pin_reset.pin = C6_RESET;
+    Serial.printf(C6LOG "sdio slot %u, %u-bit, %lu kHz, clk %d cmd %d d0-3 %d %d %d %d, reset %d\n",
+                  (unsigned)cfg.slot, (unsigned)cfg.bus_width, (unsigned long)cfg.clock_freq_khz,
+                  cfg.pin_clk.pin, cfg.pin_cmd.pin, cfg.pin_d0.pin, cfg.pin_d1.pin, cfg.pin_d2.pin, cfg.pin_d3.pin, cfg.pin_reset.pin);
+    const esp_err_t e = (esp_err_t)esp_hosted_sdio_set_config(&cfg);
+    if (e != ESP_OK && e != ESP_ERR_NOT_ALLOWED) {   // NOT_ALLOWED: already set by an earlier attempt
+        Serial.printf(C6LOG "sdio config refused: %s\n", esp_err_to_name(e));
+        return false;
+    }
+    return true;
+#endif
+}
+
+// A missed hello on the C6 means "write our image". On the S31 there is no
+// image in the build, and the C6 blob must not be offered.
+void markNeedsUpdate() {
+#if defined(COMPANION_ESP32_S31)
+    s_needsUpdate = false;
+#else
+    s_needsUpdate = true;
 #endif
 }
 
@@ -208,32 +281,25 @@ namespace Tab5Radio {
 
 bool begin() {
     if (s_up) return true;
+#if COMPANION_BUS == COMPANION_BUS_SDIO
     if (!Tab5Panel::up()) {
-        Serial.println("[c6] the panel is not up, so the expander bus is not: no radio");
+        Serial.println(C6LOG "the panel is not up, so the expander bus is not: no radio");
         return false;
     }
+#endif
     if (!s_q) s_q = xQueueCreate(Q_DEPTH, sizeof(Frame));
-    if (!s_q) { Serial.println("[c6] no room for the frame queue"); return false; }
+    if (!s_q) { Serial.println(C6LOG "no room for the frame queue"); return false; }
 
-    Serial.println("[c6] powering the radio");
+#if COMPANION_BUS == COMPANION_BUS_SDIO
+    Serial.println(C6LOG "powering the radio");
     if (!powerOn()) return false;
     delay(1500);   // the C6's own boot into the ESP-Hosted slave before the link asks for it
+#endif
+    if (!configureTransport()) return false;
 
-    struct esp_hosted_sdio_config cfg = INIT_DEFAULT_HOST_SDIO_CONFIG();
-    cfg.pin_clk.pin = SDIO_CLK; cfg.pin_cmd.pin = SDIO_CMD;
-    cfg.pin_d0.pin = SDIO_D0; cfg.pin_d1.pin = SDIO_D1; cfg.pin_d2.pin = SDIO_D2; cfg.pin_d3.pin = SDIO_D3;
-    cfg.pin_reset.pin = C6_RESET;
-    Serial.printf("[c6] sdio slot %u, %u-bit, %lu kHz, clk %d cmd %d d0-3 %d %d %d %d, reset %d\n",
-                  (unsigned)cfg.slot, (unsigned)cfg.bus_width, (unsigned long)cfg.clock_freq_khz,
-                  cfg.pin_clk.pin, cfg.pin_cmd.pin, cfg.pin_d0.pin, cfg.pin_d1.pin, cfg.pin_d2.pin, cfg.pin_d3.pin, cfg.pin_reset.pin);
-    esp_err_t e = (esp_err_t)esp_hosted_sdio_set_config(&cfg);
-    if (e != ESP_OK && e != ESP_ERR_NOT_ALLOWED) {   // NOT_ALLOWED: already set by an earlier attempt
-        Serial.printf("[c6] sdio config refused: %s\n", esp_err_to_name(e));
-        return false;
-    }
-    e = esp_hosted_init();
+    esp_err_t e = esp_hosted_init();
     if (e != ESP_OK) {
-        Serial.printf("[c6] esp_hosted_init failed: %s\n", esp_err_to_name(e));
+        Serial.printf(C6LOG "esp_hosted_init failed: %s\n", esp_err_to_name(e));
         return false;
     }
     // The link. Once, and once more after a breath: on the bench it came up
@@ -241,25 +307,25 @@ bool begin() {
     for (uint8_t attempt = 1; attempt <= 2; attempt++) {
         const uint32_t t0 = millis();
         e = esp_hosted_connect_to_slave();
-        Serial.printf("[c6] connect attempt %u: %s (%lu ms)\n", (unsigned)attempt, esp_err_to_name(e), (unsigned long)(millis() - t0));
+        Serial.printf(C6LOG "connect attempt %u: %s (%lu ms)\n", (unsigned)attempt, esp_err_to_name(e), (unsigned long)(millis() - t0));
         if (e == ESP_OK) break;
         if (attempt == 1) delay(3000);
     }
     if (e != ESP_OK) {
-        Serial.println("[c6] the link did not come up; the radio is off this boot");
+        Serial.println(C6LOG "the link did not come up; the radio is off this boot");
         return false;
     }
     {
         esp_hosted_coprocessor_fwver_t v = {};
         if (esp_hosted_get_coprocessor_fwversion(&v) == ESP_OK)
-            Serial.printf("[c6] esp-hosted slave %lu.%lu.%lu\n", (unsigned long)v.major1, (unsigned long)v.minor1, (unsigned long)v.patch1);
+            Serial.printf(C6LOG "esp-hosted slave %lu.%lu.%lu\n", (unsigned long)v.major1, (unsigned long)v.minor1, (unsigned long)v.patch1);
     }
     s_up = true;
 
     esp_hosted_register_custom_callback(EVT_ACK,   onAck,   nullptr);
     esp_hosted_register_custom_callback(EVT_FRAME, onFrame, nullptr);
     e = esp_hosted_register_custom_callback(EVT_HELLO, onHello, nullptr);
-    if (e != ESP_OK) Serial.printf("[c6] hello handler refused: %s\n", esp_err_to_name(e));
+    if (e != ESP_OK) Serial.printf(C6LOG "hello handler refused: %s\n", esp_err_to_name(e));
 
     // Is our extension in the image? One byte, because an empty payload is
     // refused by the host library before it ever leaves.
@@ -269,26 +335,28 @@ bool begin() {
         // Refused before it left (ESP_ERR_NOT_FOUND): a slave built without
         // custom messages at all, which is what Espressif's stock image and
         // M5Stack's are. The link itself is up, so the radio update can run.
-        Serial.println("[c6] the C6 has no custom messages: a stock ESP-Hosted image, not the sniff one");
-        s_needsUpdate = true;
+        Serial.println(C6LOG "the coprocessor has no custom messages: a stock ESP-Hosted image, not the sniff one");
+        markNeedsUpdate();
         s_up = false;
         return false;
     }
     const uint32_t t0 = millis();
     while (!s_helloAt && millis() - t0 < 2000) delay(10);
     if (!s_helloAt) {
-        Serial.println("[c6] no answer to hello: the C6 runs a stock ESP-Hosted image, not the sniff one");
+        Serial.println(C6LOG "no answer to hello: the coprocessor runs a stock ESP-Hosted image, not the sniff one");
         // The link is up, which is all a radio update needs. Kept up for it.
-        s_needsUpdate = true;
+        // The S31 build has no image to write, so markNeedsUpdate() leaves
+        // the offer off.
+        markNeedsUpdate();
         s_up = false;
         return false;
     }
-#if defined(TAB5_FORCE_RADIO_UPDATE)
+#if defined(TAB5_FORCE_RADIO_UPDATE) && !defined(COMPANION_ESP32_S31)
     // Bench only: offer the update even to a C6 that answered, so the write
     // path can be walked on a unit whose radio is already ours (and, built
     // with Espressif's stock image in c6_radio.bin, put the stock one back).
     s_needsUpdate = true;
-    Serial.println("[c6] TAB5_FORCE_RADIO_UPDATE: offering the radio update anyway");
+    Serial.println(C6LOG "TAB5_FORCE_RADIO_UPDATE: offering the radio update anyway");
 #endif
     {
         // A good hello: whatever writes came before worked.
@@ -298,7 +366,20 @@ bool begin() {
             p.end();
         }
     }
-    Serial.printf("[c6] hello: \"%s\", sniffing %u, %lu ms\n", s_tag, (unsigned)s_helloSniffing, (unsigned long)(s_helloAt - t0));
+    Serial.printf(C6LOG "hello: \"%s\", sniffing %u, %lu ms\n", s_tag, (unsigned)s_helloSniffing, (unsigned long)(s_helloAt - t0));
+    if (s_slaveCapsKnown) {
+        Serial.printf(C6LOG "caps: chip %s bus %s 0x%04x wifi6 %s ble54 %s classic %s sdk_ga %u\n",
+                      companion_chip_name(s_slaveCaps.chip), companion_bus_name(s_slaveCaps.bus),
+                      (unsigned)s_slaveCaps.caps, companion_hook_name(s_slaveCaps.wifi6_hook),
+                      companion_hook_name(s_slaveCaps.ble54_hook), companion_hook_name(s_slaveCaps.classic_hook),
+                      (unsigned)s_slaveCaps.sdk_ga);
+        if (s_slaveCaps.chip != COMPANION_CHIP_ID)
+            Serial.printf(C6LOG "this firmware was built for %s and the slave says %s\n",
+                          COMPANION_CHIP_NAME, companion_chip_name(s_slaveCaps.chip));
+    }
+#if defined(COMPANION_ESP32_S31)
+    else Serial.println(C6LOG "hello has no capability word; BLE 5.4 and Classic stay off");
+#endif
     // The C6's WiFi driver, which the sniff extension rides on, starts only
     // when the host asks (CMD_SNIFF answered ESP_ERR_WIFI_NOT_INIT before
     // this, 2026-10-19). On the P4 esp_wifi_* is esp_wifi_remote: each call
@@ -307,9 +388,9 @@ bool begin() {
     // WiFi.mode(WIFI_STA) does it, without the core's network layer.
     {
         esp_err_t r = esp_netif_init();
-        if (r != ESP_OK && r != ESP_ERR_INVALID_STATE) Serial.printf("[c6] esp_netif_init: %s\n", esp_err_to_name(r));
+        if (r != ESP_OK && r != ESP_ERR_INVALID_STATE) Serial.printf(C6LOG "esp_netif_init: %s\n", esp_err_to_name(r));
         r = esp_event_loop_create_default();
-        if (r != ESP_OK && r != ESP_ERR_INVALID_STATE) Serial.printf("[c6] event loop: %s\n", esp_err_to_name(r));
+        if (r != ESP_OK && r != ESP_ERR_INVALID_STATE) Serial.printf(C6LOG "event loop: %s\n", esp_err_to_name(r));
         // The station's network interface: HUMAN SENSING joins a saved
         // network on it and pings the router (sense_tab5.cpp).
         static esp_netif_t* sta = nullptr;
@@ -324,18 +405,18 @@ bool begin() {
         const esp_err_t es = (ei == ESP_OK) ? esp_wifi_set_storage(WIFI_STORAGE_RAM) : ei;
         const esp_err_t em = (ei == ESP_OK) ? esp_wifi_set_mode(WIFI_MODE_STA) : ei;
         const esp_err_t et = (em == ESP_OK) ? esp_wifi_start() : em;
-        Serial.printf("[c6] wifi driver on the C6: init %s, storage %s, mode %s, start %s\n",
+        Serial.printf(C6LOG "wifi driver on the coprocessor: init %s, storage %s, mode %s, start %s\n",
                       esp_err_to_name(ei), esp_err_to_name(es), esp_err_to_name(em), esp_err_to_name(et));
-        if (et != ESP_OK) Serial.println("[c6] the C6's WiFi driver did not start; sniffing will be refused");
+        if (et != ESP_OK) Serial.println(C6LOG "the coprocessor's WiFi driver did not start; sniffing will be refused");
     }
     // The handshake is done: its handler's slot goes to the stats.
     if (esp_hosted_register_custom_callback(EVT_HELLO, nullptr, nullptr) == ESP_OK) {
         e = esp_hosted_register_custom_callback(EVT_STATS, onStats, nullptr);
-        if (e != ESP_OK) Serial.printf("[c6] stats handler refused: %s (no counters, frames still flow)\n", esp_err_to_name(e));
+        if (e != ESP_OK) Serial.printf(C6LOG "stats handler refused: %s (no counters, frames still flow)\n", esp_err_to_name(e));
     } else {
-        Serial.println("[c6] hello handler would not go; no stats handler (frames still flow)");
+        Serial.println(C6LOG "hello handler would not go; no stats handler (frames still flow)");
     }
-    xTaskCreate(diagTask, "c6diag", 3072, nullptr, 1, nullptr);
+    xTaskCreate(diagTask, COMPANION_LOG_TAG "diag", 3072, nullptr, 1, nullptr);
     return true;
 }
 
@@ -352,12 +433,24 @@ uint8_t updateTries() {
     return n;
 }
 
-uint32_t imageSize() { return (uint32_t)(c6_image_end - c6_image_start); }
+uint32_t imageSize() {
+#if defined(COMPANION_ESP32_S31)
+    return 0;
+#else
+    return (uint32_t)(c6_image_end - c6_image_start);
+#endif
+}
 
 bool update(void (*progress)(uint32_t, uint32_t), char* why, size_t whyLen) {
+#if defined(COMPANION_ESP32_S31)
+    (void)progress;
+    snprintf(why, whyLen, "no ESP32-S31 slave image in this build");
+    Serial.println(C6LOG "radio update refused: the C6 blob is not written to an S31");
+    return false;
+#else
     auto fail = [&](const char* w, esp_err_t e) {
         snprintf(why, whyLen, "%s%s%s", w, e != ESP_OK ? ": " : "", e != ESP_OK ? esp_err_to_name(e) : "");
-        Serial.printf("[c6] radio update stopped: %s\n", why);
+        Serial.printf(C6LOG "radio update stopped: %s\n", why);
         return false;
     };
     if (!s_needsUpdate) return fail("the radio link is not up", ESP_OK);
@@ -372,7 +465,7 @@ bool update(void (*progress)(uint32_t, uint32_t), char* why, size_t whyLen) {
         Preferences p;
         if (p.begin("tab5c6", false)) { p.putUChar("tries", (uint8_t)(updateTries() + 1)); p.end(); }
     }
-    Serial.printf("[c6] radio update: %lu bytes\n", (unsigned long)total);
+    Serial.printf(C6LOG "radio update: %lu bytes\n", (unsigned long)total);
     if (s_up) { sniff(false); delay(200); }   // the bench's forced case: quiet the link first
     esp_err_t e = esp_hosted_slave_ota_begin();
     if (e != ESP_OK) return fail("the radio would not start the update", e);
@@ -394,8 +487,9 @@ bool update(void (*progress)(uint32_t, uint32_t), char* why, size_t whyLen) {
     // the end and do not know this call, which is not an error there; on
     // anything newer it is the switch.
     e = esp_hosted_slave_ota_activate();
-    Serial.printf("[c6] radio update written; activate: %s\n", esp_err_to_name(e));
+    Serial.printf(C6LOG "radio update written; activate: %s\n", esp_err_to_name(e));
     return true;
+#endif
 }
 
 bool bleBegin() {
@@ -405,22 +499,52 @@ bool bleBegin() {
     // talks to it once this returns. The same two calls the core's own BLE
     // library makes in hostedInitBLE().
     if (!s_up) {
-        Serial.println("[c6] no link, so no Bluetooth controller");
+        Serial.println(C6LOG "no link, so no Bluetooth controller");
         return false;
     }
     esp_err_t e = esp_hosted_bt_controller_init();
     if (e != ESP_OK) {
-        Serial.printf("[c6] bluetooth controller init failed: %s\n", esp_err_to_name(e));
+        Serial.printf(C6LOG "bluetooth controller init failed: %s\n", esp_err_to_name(e));
         return false;
     }
     e = esp_hosted_bt_controller_enable();
     if (e != ESP_OK) {
-        Serial.printf("[c6] bluetooth controller enable failed: %s\n", esp_err_to_name(e));
+        Serial.printf(C6LOG "bluetooth controller enable failed: %s\n", esp_err_to_name(e));
         return false;
     }
-    Serial.println("[c6] bluetooth controller up");
+    Serial.println(C6LOG "bluetooth controller up");
+    // LE is up. BLE 5.4 features and Classic are separate hooks and do not
+    // fail this. On the C6 both are OFF, so nothing else is printed.
+    if (ble54Hook() == COMPANION_HOOK_SHIM)
+        Serial.println(C6LOG "BLE 5.4 features are not claimed (PAwR, encrypted advertising, subrating, LE Audio, direction finding). This host is NimBLE on ESP-Hosted 2.12.13");
+    if (btClassicHook() != COMPANION_HOOK_OFF)
+        btClassicBegin();
     return true;
 }
+
+bool btClassicBegin() {
+    const int hook = btClassicHook();
+    if (hook == COMPANION_HOOK_OFF) {
+        Serial.println(C6LOG "this companion has no Bluetooth Classic");
+        return false;
+    }
+    Serial.println(C6LOG "Bluetooth Classic (BR/EDR) is on this silicon and was not started. ESP-Hosted 2.12.13 here is the LE controller only; Classic HCI is ESP-Hosted >= 3.1.0, and Bluedroid on a dedicated UART needs ESP-IDF v6.2 (64018e19824). This host is NimBLE");
+    return false;
+}
+
+uint16_t buildCaps() { return (uint16_t)COMPANION_BUILD_CAPS; }
+uint16_t advertisedCaps() { return s_slaveCapsKnown ? s_slaveCaps.caps : 0; }
+bool capsAdvertised() { return s_slaveCapsKnown; }
+uint16_t caps() { return companion_effective_caps(s_slaveCapsKnown, s_slaveCaps.caps); }
+const char* chipName() { return COMPANION_CHIP_NAME; }
+uint8_t companionBus() { return (uint8_t)COMPANION_BUS; }
+int wifi6Hook() { return companion_host_feature_hook(s_slaveCapsKnown, s_slaveCaps.wifi6_hook, COMPANION_CAP_WIFI6); }
+int ble54Hook() { return companion_host_feature_hook(s_slaveCapsKnown, s_slaveCaps.ble54_hook, COMPANION_CAP_BLE_5_4); }
+int btClassicHook() { return companion_host_feature_hook(s_slaveCapsKnown, s_slaveCaps.classic_hook, COMPANION_CAP_BT_CLASSIC); }
+uint32_t ble54SiliconFeatures() { return companion_ble54_silicon_features(); }
+uint32_t ble54HostFeatures() { return COMPANION_BLE54_HOST_FEATURES; }
+uint32_t classicSiliconFeatures() { return companion_classic_silicon_features(); }
+uint32_t classicHostFeatures() { return COMPANION_BT_CLASSIC_HOST_FEATURES; }
 
 bool sniff(bool on) {
     const uint8_t v = on ? 1 : 0;
@@ -451,7 +575,7 @@ bool senseLink(bool on, void (*onLine)(const char*, size_t)) {
         esp_hosted_register_custom_callback(EVT_FRAME, nullptr, nullptr);
         const esp_err_t e = esp_hosted_register_custom_callback(SENSE_EVT_LINE, onSenseLine, nullptr);
         if (e != ESP_OK) {
-            Serial.printf("[c6] sensing's line handler refused: %s\n", esp_err_to_name(e));
+            Serial.printf(C6LOG "sensing's line handler refused: %s\n", esp_err_to_name(e));
             esp_hosted_register_custom_callback(EVT_FRAME, onFrame, nullptr);
             s_senseLine = nullptr;
             s_sensingLink = false;
@@ -463,7 +587,7 @@ bool senseLink(bool on, void (*onLine)(const char*, size_t)) {
     s_senseLine = nullptr;
     s_sensingLink = false;
     const esp_err_t e = esp_hosted_register_custom_callback(EVT_FRAME, onFrame, nullptr);
-    if (e != ESP_OK) Serial.printf("[c6] frame handler back: %s\n", esp_err_to_name(e));
+    if (e != ESP_OK) Serial.printf(C6LOG "frame handler back: %s\n", esp_err_to_name(e));
     return e == ESP_OK;
 }
 

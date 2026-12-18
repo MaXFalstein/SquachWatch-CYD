@@ -23,7 +23,7 @@ CXX      ?= g++
 CXXFLAGS := -std=c++17 -O1 -g -Wall -Wextra -Wno-unused-parameter \
             -I$(SIM) -I$(INC)
 
-TESTS := remote_id_test ibeacon_test signatures_test emitter_roundtrip_test ignore_list_test hacker_test pwnagotchi_test shim_fidelity_test squachmesh_test qwerty_test meshmsg_test device_info_test security_test emote_script_test blackbox_test bingo_test hunt_test bgretire_test autoquiet_test framepush_test touchfit_test logindex_test dex_test regulars_test show_memory_test spam_test gnss_test sd_row_test wigle_test wardrive_test wardrive_seen_test privacy_test lora_survey_test lora_msgs_test lora_json_test lora_feed_test lora_airtime_test lora_lr2021_24_test lora_custom_test lora_dual_test lora_ident_test lora_enrich_test lora_channels_test lora_nodes_test lora_crypto_test lora_meshtastic_test lora_dm_test lora_mcdm_test lora_meshcore_test lora_lorawan_test lora_opalert_test lora_ham_test lora_names_test lora_myname_test mesh_airtime_test mesh_tx_policy_test mesh_appearance_test mesh_primary_transport_test mesh_visit_appearance_test rawkind_test huntswap_test adfields_test myalerts_test places_test alert_skin_test goblin_test encounters_test wio_keyboard_test supervisor_mspm0_test host_handoff_test wifi_5ghz_c5_test ieee802154_scanner_test
+TESTS := remote_id_test ibeacon_test signatures_test emitter_roundtrip_test ignore_list_test hacker_test pwnagotchi_test shim_fidelity_test squachmesh_test qwerty_test meshmsg_test device_info_test security_test emote_script_test blackbox_test bingo_test hunt_test bgretire_test autoquiet_test framepush_test touchfit_test logindex_test dex_test regulars_test show_memory_test spam_test gnss_test sd_row_test wigle_test wardrive_test wardrive_seen_test privacy_test lora_survey_test lora_msgs_test lora_json_test lora_feed_test lora_airtime_test lora_lr2021_24_test lora_custom_test lora_dual_test lora_ident_test lora_enrich_test lora_channels_test lora_nodes_test lora_crypto_test lora_meshtastic_test lora_dm_test lora_mcdm_test lora_meshcore_test lora_lorawan_test lora_opalert_test lora_ham_test lora_names_test lora_myname_test mesh_airtime_test mesh_tx_policy_test mesh_appearance_test mesh_primary_transport_test mesh_visit_appearance_test rawkind_test huntswap_test adfields_test myalerts_test places_test alert_skin_test goblin_test encounters_test wio_keyboard_test supervisor_mspm0_test host_handoff_test wifi_5ghz_c5_test ieee802154_scanner_test companion_caps_test companion_s31_test
 
 # Only the units under test get linked in. Pulling the whole firmware
 # would drag in TFT_eSPI, NimBLE and the UI, and a test that needs a
@@ -45,6 +45,9 @@ squachmesh_test_SRCS         := $(SRC)/squachmesh.cpp
 # The test is the one place that wants it compiled regardless of build env.
 squachmesh_test_FLAGS        := -DSQUACH_MESH=1
 wio_keyboard_test_SRCS       := $(SRC)/ui_wifipass.cpp
+companion_caps_test_SRCS     :=
+companion_s31_test_SRCS      :=
+companion_s31_test_FLAGS     := -DCOMPANION_ESP32_S31=1
 # Signature 27 pod: the MSPM0 gauge frame and the CrossLink-NX timing check.
 supervisor_mspm0_test_SRCS   := $(SRC)/supervisor_mspm0.cpp $(SRC)/tmag5273_knob.cpp $(SRC)/signature27_dsi.cpp
 # The Sailfish handoff frames, over the capture bytes they carry.
@@ -194,8 +197,20 @@ TESTS += csi_motion_test
 csi_motion_test_SRCS  := $(SRC)/sense_cyd/csi_motion_model.cpp
 csi_motion_test_FLAGS := -DSENSE_CYD_APP=1
 
-.PHONY: all clean
-all: $(addprefix run-,$(TESTS))
+CC ?= gcc
+SNIFF_DIR := ../tools/tab5-c6/test
+
+.PHONY: all clean run-sniff
+all: $(addprefix run-,$(TESTS)) run-sniff
+
+# The coprocessor's frame decisions, on the desk, twice: the C6 profile and
+# the S31 profile with WIFI_PROTOCOL_11AX so the Wi-Fi 6 hook has to fire
+# and a beacon still has to be forwarded. tools/tab5-c6/test/sniff_test.c.
+run-sniff: | $(OUT)
+	$(CC) -std=c11 -Wall -Wextra -Wno-unused-parameter -I$(SNIFF_DIR)/stubs -I$(INC) -o $(OUT)/sniff_test $(SNIFF_DIR)/sniff_test.c
+	$(OUT)/sniff_test
+	$(CC) -std=c11 -Wall -Wextra -Wno-unused-parameter -DCOMPANION_ESP32_S31=1 -DWIFI_PROTOCOL_11AX=16 -DWIFI_PROTOCOL_11B=1 -DWIFI_PROTOCOL_11G=2 -DWIFI_PROTOCOL_11N=4 -I$(SNIFF_DIR)/stubs -I$(INC) -o $(OUT)/sniff_s31_test $(SNIFF_DIR)/sniff_test.c
+	$(OUT)/sniff_s31_test
 
 $(OUT):
 	@mkdir -p $(OUT)
@@ -210,6 +225,11 @@ run-$(1): $(OUT)/$(1)
 endef
 
 $(foreach t,$(TESTS),$(eval $(call TEST_rule,$(t))))
+
+# The rule above only lists the .cpp. These two are the header, so a change
+# to the companion profile rebuilds them. Kept after `all`, which has to stay
+# the first target.
+$(OUT)/companion_caps_test $(OUT)/companion_s31_test: $(INC)/radio_companion.h
 
 clean:
 	@rm -rf $(OUT)
