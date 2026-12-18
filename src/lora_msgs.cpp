@@ -1,6 +1,9 @@
 // SquachWatch-CYD — the decoded message ring. See include/lora_msgs.h.
 #include "lora_msgs.h"
 #include <string.h>
+#if defined(SIGNATURE27_P4_POD)
+#include "signature27_port.h"
+#endif
 
 namespace Lora {
 namespace Msgs {
@@ -122,6 +125,9 @@ void note(Proto p, uint8_t chan, uint8_t port, const char* sender, uint64_t send
         *w = '\0';
     }
     for (char* s = m.sender; *s; s++) if ((uint8_t)*s < 0x20 || (uint8_t)*s == 0x7F) *s = ' ';
+#if defined(SIGNATURE27_P4_POD)
+    Sig27::noteMesh(m.sender, m.text, pk.rssi);
+#endif
     s_st->head = (uint16_t)((s_st->head + 1) % CAP);
     if (s_st->held < CAP) s_st->held++;
     else                  s_st->dropped++;
